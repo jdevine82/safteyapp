@@ -140,9 +140,13 @@ route("/forms", async () => {
       <a class="card link" href="#/incidents"><div class="title">${sup ? "Incident register" : "My reports"}</div></a>
       <a class="card link" href="#/actions"><div class="title">Corrective actions</div></a>
       <a class="card link" href="#/swms"><div class="title">SWMS</div><div class="muted small">Read, sign${sup ? ", write and approve" : ""} safe work method statements</div></a>
-      ${sup ? `<a class="card link" href="#/take5-list/attention"><div class="title">Take 5s needing a supervisor</div></a>
+      <a class="card link" href="#/fill"><div class="title">Fill in a form</div><div class="muted small">Pre-starts, toolbox talks, inspections and permits</div></a>
+      <a class="card link" href="#/permits"><div class="title">Permits to work</div><div class="muted small">${sup ? "Issue and close permits" : "My permits"}</div></a>
+      <a class="card link" href="#/forms-done"><div class="title">Completed forms</div></a>
+      ${state.me.role === "admin" || state.me.can_approve_forms ? '<a class="card link" href="#/form-builder"><div class="title">Form builder</div><div class="muted small">Build and approve forms</div></a>' : ""}
+      ${sup ? `<a class="card link" href="#/dashboard"><div class="title">Dashboard</div></a><a class="card link" href="#/take5-list/attention"><div class="title">Take 5s needing a supervisor</div></a>
         <a class="card link" href="#/take5-list/all"><div class="title">All Take 5s</div></a>
         <a class="card link" href="#/checkins"><div class="title">Lone-worker check-ins</div></a>` : ""}
     </div>
-    <div class="notice">SOGs, permits, toolbox talks and pre-starts are coming next.</div>` }));
+    ` }));
 });

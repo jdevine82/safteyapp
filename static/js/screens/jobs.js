@@ -83,6 +83,11 @@ route("/job/(\\d+)", async (id) => {
     <div id="ci">${checkinCard(j, j.my_checkin)}</div>
     ${j.forms && j.forms.length ? `<h3>Safety forms for this job (${j.forms.length})</h3><div class="list">${j.forms.map((f) => `<a class="card link" href="${f.url || `#/${f.type}/${f.id}`}">
       <div class="row"><div class="grow"><div class="title">${esc(f.title)}</div><div class="muted small">${esc(f.who)}${f.at ? ", " + fmtDate(f.at) : ""}</div></div>${statusChip(f.status)}</div></a>`).join("")}</div>` : ""}
+    ${(j.forms_needed || []).length ? `<h3>Forms this job needs</h3><div class="list">${j.forms_needed.map((f) => `<a class="card link" href="${f.submission_id && f.state !== "missing" ? "#/form/" + f.submission_id : `#/fill/${f.template_id}?job=${j.id}`}">
+      <div class="row"><div class="grow title">${esc(f.name)}</div>${statusChip(f.state)}</div></a>`).join("")}</div>` : ""}
+    ${state.online ? `<div class="row wrap"><a class="btn secondary grow" href="#/fill?job=${j.id}">Fill in a form</a>
+      <a class="btn secondary grow" href="/api/jobs/${j.id}/pack.pdf" target="_blank" rel="noopener">Job pack PDF</a>
+      ${sup && j.from_servicem8 ? '<button class="btn ghost grow" id="packsend">Attach pack to ServiceM8</button>' : ""}</div>` : ""}
     ${j.crew && j.crew.length ? `<div class="muted small">Crew: ${esc(j.crew.join(", "))}</div>` : ""}
     <div class="row"><a class="btn secondary grow" href="#/incident/new/hazard?job=${j.id}">Report incident</a>
       <a class="btn danger grow" href="#/incident/new/hazard?job=${j.id}&stop=1">Stop work</a></div>
@@ -95,6 +100,8 @@ route("/job/(\\d+)", async (id) => {
     if (t5) t5.addEventListener("click", () => {
       sessionStorage.setItem("take5-prefill", JSON.stringify({ job_id: j.id, task_type_id: tt ? tt.id : null }));
     });
+    const ps = el.querySelector("#packsend");
+    if (ps) ps.onclick = async () => { try { await api(`/api/jobs/${j.id}/pack/send`, { method: "POST" }); toast("Queued for ServiceM8"); } catch (e) { toast(e.message); } };
     const linksw = el.querySelector("#linksw");
     if (linksw) linksw.onclick = async () => {
       const list = await api(`/api/swms?status=approved${tt ? "&task_type_id=" + tt.id : ""}`);

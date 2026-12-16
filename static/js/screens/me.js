@@ -34,6 +34,7 @@ route("/me", async () => {
       <a class="card link" href="#/take5-list/mine"><div class="title">My Take 5s</div></a>
       <a class="card link" href="#/actions/mine"><div class="title">My actions</div></a>
       <a class="card link" href="#/me/licences"><div class="title">My licences and tickets</div></a>
+      ${isSuper() ? '<a class="card link" href="#/dashboard"><div class="title">Dashboard</div><div class="muted small">Jobs, overdue items, near misses and refreshers</div></a>' : ""}
       <a class="card link" href="#/me/competency"><div class="title">My competency sign-offs</div><div class="muted small">What I'm signed off on and when refreshers are due</div></a>
       ${isSuper() ? '<a class="card link" href="#/licences"><div class="title">Licence register</div><div class="muted small">Who holds what, and what is expiring</div></a>' : ""}
       ${isSuper() ? '<a class="card link" href="#/checkins"><div class="title">Lone-worker check-ins</div></a><a class="card link" href="#/take5-list/attention"><div class="title">Take 5s needing a supervisor</div></a>' : ""}

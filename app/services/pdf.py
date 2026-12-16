@@ -361,3 +361,114 @@ def swms_pdf(sw, v, ctx) -> bytes:
     doc.build(story, onFirstPage=_header(lh, path_for(logo) if logo else None),
               onLaterPages=_header(lh, path_for(logo) if logo else None))
     return buf.getvalue()
+
+
+# ---------------------------------------------------------------- phase 2d: forms, job pack, dashboard
+def _photo_grid(files):
+    cells = [_img(f, 55 * mm, 42 * mm) for f in files[:9]]
+    while len(cells) % 3:
+        cells.append("")
+    return Table([cells[i:i + 3] for i in range(0, len(cells), 3)], colWidths=[60 * mm] * 3)
+
+
+def _sig_table(sigs):
+    rows = []
+    for s, f in sigs:
+        rows.append([Paragraph(f"<b>{esc(s.name)}</b>" + (f" ({esc(s.note)})" if s.note else "") + f"<br/>{fmt_dt(s.signed_at)}", BODY),
+                     _img(f, 50 * mm, 18 * mm) if f else ""])
+    t = Table(rows, colWidths=[90 * mm, 90 * mm])
+    t.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"), ("ROWBACKGROUNDS", (0, 0), (-1, -1), [colors.white, GREY])]))
+    return t
+
+
+YESNO = {"yes": "Yes", "no": "NO", "na": "N/A"}
+
+
+def form_story(d, fields, files, sigs):
+    story = [Paragraph(f"{esc(d['name'])}  ·  F-{d['number']}", H1)]
+    rows = [("Form", f"{d['kind_label']}, version {d['version']}"), ("Filled in by", d["user"]),
+            ("When", fmt_dt(datetime.fromisoformat(d["created_at"]))),
+            ("Job", f"{d['job']['title']}, {d['job']['address']}" if d["job"] else "No job")]
+    if d.get("equipment"):
+        rows.append(("Equipment", d["equipment"]["name"] + (f" ({d['equipment']['asset_tag']})" if d["equipment"].get("asset_tag") else "")))
+    p = d.get("permit")
+    if p:
+        rows.append(("Permit status", p["state"].title()))
+        if p["issued_at"]:
+            rows.append(("Issued", f"{p['issued_by']}, {fmt_dt(datetime.fromisoformat(p['issued_at']))}, valid to "
+                                   f"{fmt_dt(datetime.fromisoformat(p['valid_to']))}" + (f". {p['issue_note']}" if p["issue_note"] else "")))
+        if p["closed_at"]:
+            rows.append(("Closed", f"{p['closed_by']}, {fmt_dt(datetime.fromisoformat(p['closed_at']))}. {p['close_note'] or ''}"))
+    if d["flagged"]:
+        rows.append(("Problems reported", "; ".join(d["flagged"])))
+    story.append(_kv_table(rows))
+    by_key = {f["label"]: f for f in fields}
+    ans = []
+    for r in d["answers"]:
+        if r["type"] == "heading":
+            if ans:
+                story.append(_kv_table(ans))
+                ans = []
+            story.append(Paragraph(esc(r["label"]), H2))
+            continue
+        v = r["value"]
+        if r["type"] == "yesno":
+            v = YESNO.get(v, v) + (f". {r.get('note')}" if r.get("note") else "")
+        elif r["type"] == "tick":
+            v = "Ticked" if v else "Not ticked"
+        elif r["type"] == "hazard_rating":
+            v = f"Likelihood {v['l']}, consequence {v['c']}: {v['band'].title()}"
+        elif r["type"] == "attendees":
+            v = ", ".join(v) or "-"
+        elif r["type"] == "actions":
+            v = "; ".join(f"{a['title']} (owner {a.get('owner') or '-'}, due {a.get('due_date') or '-'})" for a in v) or "-"
+        elif r["type"] == "photo":
+            v = f"{len(v)} photo(s) below"
+        elif isinstance(v, float) and v.is_integer():
+            v = int(v)
+        ans.append((r["label"], str(v)))
+        f = by_key.get(r["label"])
+        if f and files.get(f["key"]):
+            story.append(_kv_table(ans))
+            ans = []
+            story.append(_photo_grid(files[f["key"]]))
+    if ans:
+        story.append(_kv_table(ans))
+    if sigs:
+        story.append(Paragraph("Signatures", H2))
+        story.append(_sig_table(sigs))
+    return story
+
+
+def form_pdf(d, fields, files, sigs, letterhead, logo_file) -> bytes:
+    buf = io.BytesIO()
+    doc = _doc(buf)
+    hdr = _header(letterhead, path_for(logo_file) if logo_file else None)
+    doc.build(form_story(d, fields, files, sigs), onFirstPage=hdr, onLaterPages=hdr)
+    return buf.getvalue()
+
+
+def cover_pdf(title: str, rows: list[tuple[str, str]], contents: list[tuple[str, str]], letterhead, logo_file) -> bytes:
+    """Job pack cover page and contents."""
+    buf = io.BytesIO()
+    doc = _doc(buf)
+    story = [Paragraph(esc(title), H1), _kv_table(rows), Paragraph("Contents", H2)]
+    story.append(_kv_table(contents) if contents else Paragraph("No safety records on this job yet.", BODY))
+    hdr = _header(letterhead, path_for(logo_file) if logo_file else None)
+    doc.build(story, onFirstPage=hdr, onLaterPages=hdr)
+    return buf.getvalue()
+
+
+def table_pdf(title: str, sections: list[tuple[str, list[tuple[str, str]]]], letterhead, logo_file, note: str = "") -> bytes:
+    """Simple sectioned report (dashboard PDF)."""
+    buf = io.BytesIO()
+    doc = _doc(buf)
+    story = [Paragraph(esc(title), H1)]
+    if note:
+        story.append(Paragraph(esc(note), SMALL))
+    for h, rows in sections:
+        story.append(Paragraph(esc(h), H2))
+        story.append(_kv_table(rows) if rows else Paragraph("Nothing to show.", BODY))
+    hdr = _header(letterhead, path_for(logo_file) if logo_file else None)
+    doc.build(story, onFirstPage=hdr, onLaterPages=hdr)
+    return buf.getvalue()

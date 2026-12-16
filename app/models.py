@@ -824,3 +824,73 @@ class CompetencySignoff(Base):
     refresh_flag: Mapped[str | None] = mapped_column(Text)  # e.g. "SOG changed (version 2)"
     reminded: Mapped[list] = mapped_column(JSON, default=list)
     created_at: Mapped[datetime] = mapped_column(TS, default=now)
+
+
+# ================================================================ phase 2d: form builder, pre-starts, toolbox talks, permits
+class FormTemplate(Base):
+    """A form built in the app (pre-start, inspection, toolbox talk, permit ...). Content lives in versions."""
+    __tablename__ = "form_templates"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(20), default="form")  # form | prestart | inspection | toolbox | permit
+    description: Mapped[str] = mapped_column(Text, default="")
+    task_type_ids: Mapped[list] = mapped_column(JSON, default=list)  # jobs of these task types need this form
+    equipment_kinds: Mapped[list] = mapped_column(JSON, default=list)  # offered on equipment of these kinds
+    schedule: Mapped[str] = mapped_column(String(10), default="none")  # none | daily | weekly
+    on_home: Mapped[bool] = mapped_column(Boolean, default=False)
+    permit_hours: Mapped[int] = mapped_column(Integer, default=8)  # how long an issued permit stays valid
+    source: Mapped[str | None] = mapped_column(String(200))  # e.g. starter template attribution
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(TS, default=now)
+    current_version_id: Mapped[int | None] = mapped_column(ForeignKey("form_versions.id", use_alter=True, name="fk_form_templates_current_version"))
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class FormVersion(Base):
+    __tablename__ = "form_versions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    template_id: Mapped[int] = mapped_column(ForeignKey("form_templates.id", ondelete="CASCADE"), index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(20), default="draft")  # draft | submitted | published | superseded
+    # [{"key","type","label","help","required","options":[...],"show_if":{"key","equals"},"on_no":{"photo","action","out_of_service"}}]
+    fields: Mapped[list] = mapped_column(JSON, default=list)
+    change_note: Mapped[str | None] = mapped_column(Text)
+    author_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(TS, default=now)
+    updated_at: Mapped[datetime] = mapped_column(TS, default=now, onupdate=now)
+    submitted_at: Mapped[datetime | None] = mapped_column(TS)
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    approved_at: Mapped[datetime | None] = mapped_column(TS)
+    decision_note: Mapped[str | None] = mapped_column(Text)
+    template: Mapped[FormTemplate] = relationship(foreign_keys=[template_id])
+
+
+class FormSubmission(Base):
+    """A completed form. Keeps the version it was filled in on."""
+    __tablename__ = "form_submissions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    number: Mapped[int] = mapped_column(Integer, unique=True)
+    template_id: Mapped[int] = mapped_column(ForeignKey("form_templates.id"), index=True)
+    version_id: Mapped[int] = mapped_column(ForeignKey("form_versions.id"))
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id"), index=True)
+    equipment_id: Mapped[int | None] = mapped_column(ForeignKey("equipment.id"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    answers: Mapped[dict] = mapped_column(JSON, default=dict)
+    flagged: Mapped[list] = mapped_column(JSON, default=list)  # labels answered No / failed
+    # submitted | requested (permit) | issued (permit) | closed (permit) | cancelled
+    status: Mapped[str] = mapped_column(String(20), default="submitted")
+    lat: Mapped[float | None] = mapped_column(Float)
+    lng: Mapped[float | None] = mapped_column(Float)
+    created_at: Mapped[datetime] = mapped_column(TS, default=now)
+    # permits
+    issued_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    issued_at: Mapped[datetime | None] = mapped_column(TS)
+    valid_to: Mapped[datetime | None] = mapped_column(TS)
+    issue_note: Mapped[str | None] = mapped_column(Text)
+    closed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    closed_at: Mapped[datetime | None] = mapped_column(TS)
+    close_note: Mapped[str | None] = mapped_column(Text)
+    letterhead: Mapped[dict] = mapped_column(JSON, default=dict)
+    template: Mapped[FormTemplate] = relationship()
+    version: Mapped[FormVersion] = relationship()
+    user: Mapped[User] = relationship(foreign_keys=[user_id])

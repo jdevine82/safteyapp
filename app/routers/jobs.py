@@ -55,6 +55,8 @@ def job_json(db: DbSession, job: Job, user: User, brief: bool = True) -> dict:
     sw = job_swms_status(db, job, user)
     d["swms"] = sw
     d["needs"] = needs(task, has_swms=sw["has_swms"])
+    from .forms import job_forms
+    d["forms_needed"] = job_forms(db, job)
     if not brief:
         names = {u.id: u.name for u in db.scalars(select(User))}
         d.update({
@@ -76,6 +78,12 @@ def job_json(db: DbSession, job: Job, user: User, brief: bool = True) -> dict:
                           "who": f"{it.get('signed_count', 0)} of {len(it.get('crew', []))} signed" if it["approved"] else "Not approved yet",
                           "at": None, "status": ("done" if it.get("all_signed") else "needs_signature") if it["approved"] else "draft",
                           "url": f"#/job/{job.id}/swms/{it['swms_id']}"})
+        from ..models import FormSubmission
+        from ..services.forms import permit_state
+        for fs in db.scalars(select(FormSubmission).where(FormSubmission.job_id == job.id).order_by(FormSubmission.id.desc())):
+            st = permit_state(fs) if fs.template.kind == "permit" else ("flagged" if fs.flagged else "done")
+            forms.append({"type": fs.template.kind, "id": fs.id, "title": f"{fs.template.name} F-{fs.number}", "who": names.get(fs.user_id),
+                          "at": fs.created_at.isoformat(), "status": st, "url": f"#/form/{fs.id}"})
         d["forms"] = forms
         d["open_actions"] = [{"id": a.id, "title": a.title} for a in db.scalars(
             select(CorrectiveAction).where(CorrectiveAction.job_id == job.id, CorrectiveAction.status == "open"))]

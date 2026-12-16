@@ -196,6 +196,20 @@ sudo systemctl start b2b-safety
    are drafts: read each item, fix anything that doesn't match how you work, then tap **Approve the
    questions**. Workers can't take them until you do. The pass mark is 100%.
 
+### After upgrading to phase 2d (forms, pre-starts, toolbox talks, permits, dashboard)
+
+1. **Admin → Users and permissions**: turn on **Can approve forms** for the people who publish forms.
+   Only admins can build or change forms.
+2. **Forms → Form builder → Drafts and approvals**: eleven starter forms are waiting (toolbox talk,
+   vehicle, ladder, EWP and power tool pre-starts, five permits, site inspection). Open each one,
+   check the questions match how you work, and tap **Publish**. Nobody can fill one in until then.
+   To change a starter form, publish it first, then use **Change questions**.
+3. In each form's settings you can link it to task types (the job screen then lists it as needed),
+   to equipment kinds (it shows on that equipment as a pre-start), and to a daily or weekly reminder.
+4. Permits: a worker asks for the permit, a supervisor checks and issues it (a person can't issue
+   their own), and it is closed when the work is finished. Open permits show on the dashboard.
+5. The supervisor dashboard is under **Me → Dashboard**. Each job has a **Job pack PDF** button.
+
 ### 12. If something goes wrong
 
 ```bash

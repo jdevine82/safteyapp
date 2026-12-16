@@ -28,17 +28,21 @@ def main(argv: list[str]) -> int:
         command.upgrade(cfg, "head")
         from .seed import seed_library
         from .seed_competency import seed_competency
+        from .seed_forms import seed_forms
         with SessionLocal() as db:
             seed_library(db)
             seed_competency(db)
+            seed_forms(db)
         print("Tables ready and starter library loaded.")
         return 0
     if cmd == "seed":
         from .seed import seed_library
         from .seed_competency import seed_competency
+        from .seed_forms import seed_forms
         with SessionLocal() as db:
             seed_library(db)
             seed_competency(db)
+            seed_forms(db)
         print("Starter library loaded.")
         return 0
     if cmd == "create-admin":

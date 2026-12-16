@@ -115,6 +115,8 @@ export function statusChip(status) {
     submitted: ["green", "Done"], closed: ["green", "Closed"], awaiting_supervisor: ["red", "Waiting for supervisor"],
     part_complete: ["amber", "Photo still needed"], open: ["amber", "Open"], investigating: ["amber", "Investigating"],
     done: ["green", "Done"], needed: ["amber", "Take 5 needed"], needs_signature: ["amber", "Needs signature"], draft: ["amber", "Draft"], awaiting: ["red", "Waiting for supervisor"], part: ["amber", "Photo still needed"],
+    flagged: ["amber", "Problem reported"], requested: ["amber", "Waiting to be issued"], active: ["blue", "Permit active"],
+    expired: ["red", "Permit expired"], cancelled: ["", "Cancelled"], missing: ["amber", "Not done"],
   };
   const [cls, label] = m[status] || ["", status];
   return `<span class="chip ${cls}">${esc(label)}</span>`;
