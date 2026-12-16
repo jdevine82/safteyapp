@@ -12,6 +12,9 @@ import "./screens/incidents.js";
 import "./screens/actions.js";
 import "./screens/me.js";
 import "./screens/admin.js";
+import "./screens/swms.js";
+import "./screens/swms_job.js";
+import "./screens/licences.js";
 
 async function boot() {
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});

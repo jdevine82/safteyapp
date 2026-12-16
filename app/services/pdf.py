@@ -298,7 +298,7 @@ def swms_pdf(sw, v, ctx) -> bytes:
             first = False
         if not s.hazards:
             data.append([Paragraph(f"<b>{i}. {esc(s.activity)}</b>", SMALL), "", "", "", "", ""])
-    t = Table(data, colWidths=[30 * mm, 28 * mm, 17 * mm, 72 * mm, 17 * mm, 16 * mm], repeatRows=1)
+    t = Table(data, colWidths=[28 * mm, 27 * mm, 16 * mm, 70 * mm, 16 * mm, 23 * mm], repeatRows=1)
     t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), LIGHT), ("VALIGN", (0, 0), (-1, -1), "TOP"),
                            ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#C9D2E8")),
                            ("LEFTPADDING", (0, 0), (-1, -1), 3), ("RIGHTPADDING", (0, 0), (-1, -1), 3)]))

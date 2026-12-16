@@ -139,9 +139,10 @@ route("/forms", async () => {
       <a class="card link" href="#/take5-list/mine"><div class="title">My Take 5s</div></a>
       <a class="card link" href="#/incidents"><div class="title">${sup ? "Incident register" : "My reports"}</div></a>
       <a class="card link" href="#/actions"><div class="title">Corrective actions</div></a>
+      <a class="card link" href="#/swms"><div class="title">SWMS</div><div class="muted small">Read, sign${sup ? ", write and approve" : ""} safe work method statements</div></a>
       ${sup ? `<a class="card link" href="#/take5-list/attention"><div class="title">Take 5s needing a supervisor</div></a>
         <a class="card link" href="#/take5-list/all"><div class="title">All Take 5s</div></a>
         <a class="card link" href="#/checkins"><div class="title">Lone-worker check-ins</div></a>` : ""}
     </div>
-    <div class="notice">SWMS, SOGs, permits, toolbox talks and pre-starts come in phase 2.</div>` }));
+    <div class="notice">SOGs, permits, toolbox talks and pre-starts are coming next.</div>` }));
 });

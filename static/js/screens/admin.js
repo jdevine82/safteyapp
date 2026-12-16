@@ -26,6 +26,8 @@ route("/admin", async () => {
     <a class="card link" href="#/admin/users"><div class="title">Users and permissions</div><div class="muted">Add people, roles, approval switches, login resets</div></a>
     <a class="card link" href="#/admin/company"><div class="title">Company and connections</div><div class="muted">Logo, letterhead, ServiceM8, SMS, other settings</div></a>
     <a class="card link" href="#/admin/server"><div class="title">Server and usage</div><div class="muted">Disk, memory, backups, certificate, AI usage</div></a>
+    <a class="card link" href="#/admin/swms"><div class="title">SWMS settings</div><div class="muted">Risk matrix bands and wording, high-risk categories, sign-on statement</div></a>
+    <a class="card link" href="#/licences"><div class="title">Licence register</div><div class="muted">Check and verify licences and tickets</div></a>
     <a class="card link" href="#/admin/library"><div class="title">Library review queue</div><div class="muted">Controls and hazards added on site</div></a>
     <a class="card link" href="#/admin/audit"><div class="title">Audit log</div><div class="muted">Who did what and when</div></a>
     <a class="card link" href="#/incidents"><div class="title">Incident register</div></a></div>` }));

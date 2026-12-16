@@ -1,11 +1,11 @@
 import { api } from "../api.js";
 import { idb } from "../idb.js";
 import { go, isSuper, layout, mount, route, state } from "../core.js";
-import { esc, fmtTime, icons, statusChip, toast } from "../ui.js";
+import { esc, fmtTime, icons, jobChip, statusChip, toast } from "../ui.js";
 import { flush, pending } from "../sync.js";
 
 function jobCard(j) {
-  const st = j.stop_work ? '<span class="chip red">Stop work</span>' : statusChip(j.take5 ? j.take5.code : "needed");
+  const st = jobChip(j);
   const warn = j.needs && j.needs.swms_required ? '<div class="small" style="color:var(--red);font-weight:600">SWMS required for this task</div>' : "";
   return `<a class="card link" href="#/job/${j.id}"><div class="row"><div class="grow">
     <div class="title">${esc(j.title)}</div>
@@ -64,7 +64,7 @@ route("/assistant", async () => {
   if (r.emergency) return emergency();
   const cardHtml = (c) => {
     const cls = { required: "red", warning: "amber", form: "", point: "", pick: "" }[c.type] || "";
-    const btn = c.action && c.action.take5 ? `<button class="btn block" data-take5='${esc(JSON.stringify(c.action.take5))}' style="margin-top:8px">${c.type === "pick" ? "Pick and start Take 5" : "Start Take 5"}</button>` : "";
+    const btn = c.action && c.action.take5 ? `<button class="btn block" data-take5='${esc(JSON.stringify(c.action.take5))}' style="margin-top:8px">${c.type === "pick" ? "Pick and start Take 5" : "Start Take 5"}</button>` : c.url ? `<a class="btn block" href="${esc(c.url)}" style="margin-top:8px">Open</a>` : "";
     const label = c.type === "required" ? '<span class="chip red">Required</span>' : c.type === "warning" ? '<span class="chip amber">Warning</span>' : "";
     return `<div class="card ${cls}"><div class="row"><div class="title grow">${esc(c.title)}</div>${label}</div>
       <p>${esc(c.text)}</p>${c.rule ? `<div class="muted small">Why: ${esc(c.rule)}</div>` : ""}${btn}</div>`;
