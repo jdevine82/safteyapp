@@ -59,4 +59,6 @@ def needs(task: TaskType | None, has_swms: bool = False) -> dict:
         out["reasons"].append(f"{task.name} is high-risk construction work, so a SWMS is required.")
     if has_swms:
         out["take5"] = False
+        out["swms_required"] = False
+        out["reasons"] = ["A SWMS is in place, so a Take 5 isn't needed. The SWMS sign-on takes its place."]
     return out

@@ -10,9 +10,12 @@ from ..access import is_super
 from ..audit import audit
 from ..db import get_db
 from ..deps import current_user
-from ..models import CorrectiveAction, Incident, Job, Notification, Take5, User, now
+from ..models import CorrectiveAction, Incident, Job, Licence, Notification, Swms, SwmsVersion, Take5, User, now
+from ..services.licences import label
+from ..services.settings_store import get_setting
 from ..services.matching import is_emergency, match_jobs, match_task_types, needs
 from .jobs import day_bounds, job_json, visible_jobs_query
+from ..services.swms import job_swms_status
 
 router = APIRouter(prefix="/api", tags=["home"])
 
@@ -37,7 +40,35 @@ def home(user: User = Depends(current_user), db: DbSession = Depends(get_db)):
     for t in part:
         attention.append({"kind": "amber", "text": f"Take 5 T5-{t.number}: a control photo is still needed",
                           "url": f"#/take5/{t.id}"})
+    # SWMS awaiting your signature (this week's jobs)
+    w0, w1 = day_bounds(-1, 8)
+    week = db.scalars(visible_jobs_query(user).where(Job.scheduled_start >= w0, Job.scheduled_start < w1)).unique().all()
+    for j in week:
+        if not any(a.user_id == user.id for a in j.allocations):
+            continue
+        for it in job_swms_status(db, j, user)["items"]:
+            if it["approved"] and not it.get("i_signed"):
+                attention.append({"kind": "red" if it.get("resign") else "amber",
+                                  "text": ("SWMS changed, sign again: " if it.get("resign") else "SWMS to sign: ")
+                                  + f"{it['title']} ({j.title})", "url": f"#/job/{j.id}/swms/{it['swms_id']}"})
+    # licences nearing expiry
+    lic_days = max(get_setting(db, "licence_reminder_days") or [60])
+    for l in db.scalars(select(Licence).where(Licence.user_id == user.id, Licence.expires_on.is_not(None),
+                                              Licence.expires_on <= today + timedelta(days=lic_days))):
+        left = (l.expires_on - today).days
+        attention.append({"kind": "red" if left <= 30 else "amber",
+                          "text": f"Your {label(db, l.kind)} " + (f"expired {-left} days ago" if left < 0 else f"expires in {left} days"),
+                          "url": "#/me/licences"})
+    if user.can_approve_swms:
+        to_approve = db.scalars(select(SwmsVersion).where(SwmsVersion.status == "submitted")).all()
+        mine_ok = [v for v in to_approve if not (get_setting(db, "author_cannot_approve_swms") and v.author_id == user.id)]
+        if mine_ok:
+            attention.append({"kind": "amber", "text": f"{len(mine_ok)} SWMS waiting for your approval", "url": "#/swms?status=submitted"})
     if is_super(user):
+        due = db.scalar(select(func.count()).select_from(Swms).where(Swms.archived.is_(False), Swms.current_version_id.is_not(None),
+                                                                      (Swms.review_due <= today) | Swms.review_flag.is_not(None)))
+        if due:
+            attention.append({"kind": "amber", "text": f"{due} SWMS due for review", "url": "#/swms?status=review"})
         waiting = db.scalar(select(func.count()).select_from(Take5).where(Take5.status == "awaiting_supervisor"))
         if waiting:
             attention.append({"kind": "red", "text": f"{waiting} Take 5 waiting for a supervisor", "url": "#/take5-list/attention"})
@@ -79,14 +110,24 @@ def assistant(body: AskIn, user: User = Depends(current_user), db: DbSession = D
     task = tasks[0][0] if tasks else None
     job = job_hits[0] if job_hits else None
     if task:
-        rule = needs(task)
-        if rule["swms_required"]:
+        sw = job_swms_status(db, job, user) if job else {"has_swms": False, "items": []}
+        rule = needs(task, has_swms=sw["has_swms"])
+        if sw["has_swms"]:
+            for it in sw["items"]:
+                if it["approved"]:
+                    signed = it.get("i_signed")
+                    cards.append({"type": "form", "title": f"SWMS {it['number']}: " + ("signed" if signed else "read and sign"),
+                                  "text": it["title"] + ("" if signed else ". You haven't signed it for this job yet."),
+                                  "url": f"#/job/{job.id}/swms/{it['swms_id']}",
+                                  "rule": "A SWMS is in place, so no Take 5 is needed"})
+        elif rule["swms_required"]:
             cards.append({"type": "required", "title": "SWMS required",
-                          "text": rule["reasons"][0] + " SWMS comes in phase 2; talk to your supervisor before starting.",
+                          "text": rule["reasons"][0] + " Your supervisor writes it in the app and you sign it before starting.",
                           "rule": "High-risk task type"})
-        cards.append({"type": "form", "title": "Start Take 5, hazards prefilled",
-                      "text": f"{task.name}" + (f", {job.title}" if job else ""),
-                      "action": {"take5": {"task_type_id": task.id, "job_id": job.id if job else None, "task_text": text}}})
+        if rule["take5"]:
+            cards.append({"type": "form", "title": "Start Take 5, hazards prefilled",
+                          "text": f"{task.name}" + (f", {job.title}" if job else ""),
+                          "action": {"take5": {"task_type_id": task.id, "job_id": job.id if job else None, "task_text": text}}})
     else:
         cards.append({"type": "pick", "title": "Pick the task type",
                       "text": "I couldn't match that to a task. Pick one to start a Take 5.",

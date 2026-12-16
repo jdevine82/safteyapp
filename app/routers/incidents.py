@@ -94,6 +94,12 @@ def report(body: IncidentIn, request: Request, user: User = Depends(current_user
         job.stop_work_reason = f"{KINDS[i.kind]} reported by {user.name}: {i.description[:200]}"
     audit(db, user.id, "incident.reported", "incident", i.id, request, kind=i.kind, notifiable=i.notifiable,
           stop_work=i.stop_work)
+    if job:  # review trigger: an incident or near miss on a job flags its SWMS for review
+        from ..services.swms import linked_swms
+        for sw in linked_swms(db, job):
+            sw.review_flag = f"{KINDS[i.kind]} INC-{i.id} on {job.title}: {i.description[:150]}"
+            notify(db, _supers(db), f"Review SWMS {sw.number} after a {KINDS[i.kind].lower()}",
+                   f"{sw.title}. Use Job has changed if the controls need to change.", url=f"/#/swms/{sw.id}")
 
     where = f"{job.title}, {job.address}" if job else "No job"
     title = f"{KINDS[i.kind]} reported by {user.name}"

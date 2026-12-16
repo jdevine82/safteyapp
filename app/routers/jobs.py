@@ -14,6 +14,7 @@ from ..deps import current_user, require_role
 from ..models import (CheckIn, Client, CorrectiveAction, Incident, Job, JobAllocation, Signature, Take5,
                       TaskType, User)
 from ..services.matching import match_task_types, needs
+from ..services.swms import job_swms_status
 
 router = APIRouter(prefix="/api/jobs", tags=["jobs"])
 SYD = ZoneInfo("Australia/Sydney")
@@ -51,7 +52,9 @@ def job_json(db: DbSession, job: Job, user: User, brief: bool = True) -> dict:
          "task_type": {"id": task.id, "name": task.name, "high_risk": task.high_risk,
                        "needs_roof_screens": task.needs_roof_screens, "guessed": job.task_type_id is None} if task else None,
          "take5": take5_status(db, job, user)}
-    d["needs"] = needs(task)
+    sw = job_swms_status(db, job, user)
+    d["swms"] = sw
+    d["needs"] = needs(task, has_swms=sw["has_swms"])
     if not brief:
         names = {u.id: u.name for u in db.scalars(select(User))}
         d.update({
@@ -68,6 +71,11 @@ def job_json(db: DbSession, job: Job, user: User, brief: bool = True) -> dict:
         for i in db.scalars(select(Incident).where(Incident.job_id == job.id).order_by(Incident.created_at.desc())):
             forms.append({"type": "incident", "id": i.id, "title": i.kind.replace("_", " ").capitalize(),
                           "who": names.get(i.reporter_id), "at": i.created_at.isoformat(), "status": i.status})
+        for it in sw["items"]:
+            forms.append({"type": "swms", "id": f"{it['swms_id']}", "title": f"SWMS {it['number']} {it['title']}",
+                          "who": f"{it.get('signed_count', 0)} of {len(it.get('crew', []))} signed" if it["approved"] else "Not approved yet",
+                          "at": None, "status": ("done" if it.get("all_signed") else "needs_signature") if it["approved"] else "draft",
+                          "url": f"#/job/{job.id}/swms/{it['swms_id']}"})
         d["forms"] = forms
         d["open_actions"] = [{"id": a.id, "title": a.title} for a in db.scalars(
             select(CorrectiveAction).where(CorrectiveAction.job_id == job.id, CorrectiveAction.status == "open"))]

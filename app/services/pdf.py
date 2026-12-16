@@ -215,3 +215,149 @@ def sample_pdf(letterhead, logo_file) -> bytes:
              Paragraph("This is how the header will look on new Take 5, incident and SWMS PDFs.", BODY)]
     doc.build(story, onFirstPage=_header(letterhead, path_for(logo_file) if logo_file else None))
     return buf.getvalue()
+
+
+BAND_COLOURS = {"low": "#1E7B3A", "medium": "#9A6200", "high": "#B3261E", "extreme": "#7A0F0A"}
+LEVEL_NAMES = {"eliminate": "Eliminate", "substitute": "Substitute", "isolate": "Isolate", "engineer": "Engineering",
+               "administrative": "Administrative", "ppe": "PPE"}
+TIMING = {"before_start": "photo before the job starts", "before_step": "photo before this step",
+          "during": "photo during the job"}
+
+
+def _band_cell(b: str, s: int, letter: str | None = None) -> Paragraph:
+    col = BAND_COLOURS.get(b, "#1B2240")
+    return Paragraph(f"<font color='{col}'><b>{b.title()}</b></font><br/><font size='7'>{s}{(' · ' + letter) if letter else ''}</font>", BODY)
+
+
+def swms_pdf(sw, v, ctx) -> bytes:
+    """ctx: matrix, legislation, statement, ratings {hazard.id: rating}, signons [(SwmsSignOn, StoredFile)],
+    job, history [SwmsVersion], approver, logo, factors [(key,label)], deliveries [SwmsDelivery], evidence."""
+    buf = io.BytesIO()
+    doc = _doc(buf)
+    lh = v.letterhead or ctx.get("letterhead") or {}
+    m = ctx["matrix"]
+    lk = {i + 1: x for i, x in enumerate(m["likelihood"])}
+    status = {"approved": "", "superseded": "  (SUPERSEDED)", "draft": "  (DRAFT, NOT APPROVED)",
+              "submitted": "  (AWAITING APPROVAL)"}.get(v.status, "")
+    story = [Paragraph(f"Safe Work Method Statement  ·  {esc(sw.number)} v{v.version}{status}", H1),
+             Paragraph(esc(sw.title), H2)]
+    job = ctx.get("job")
+    rows = [("Business", f"{lh.get('business_name') or ''}" + (f", ABN {lh['abn']}" if lh.get("abn") else "")),
+            ("Address and phone", " ".join(x for x in [lh.get("address"), lh.get("phone")] if x) or "-"),
+            ("Project or site", v.site or (job.address if job else "-")),
+            ("Principal contractor", v.principal_contractor or "-"),
+            ("Job task", v.job_task or "-")]
+    if job:
+        rows.append(("ServiceM8 job", f"{job.title}" + (f" (#{job.job_number})" if job.job_number else "")))
+    rows += [("SWMS number and version", f"{sw.number}, version {v.version}"),
+             ("Prepared by", f"{v.author.name}, {fmt_dt(v.submitted_at or v.created_at)}"),
+             ("Approved by", f"{ctx['approver'].name}, {fmt_dt(v.approved_at)}" if ctx.get("approver") else "Not approved yet"),
+             ("Review date", sw.review_due.strftime("%-d %b %Y") if sw.review_due else "-")]
+    story.append(_kv_table(rows))
+
+    story.append(Paragraph("High-risk construction work", H2))
+    story.append(Paragraph("<br/>".join("☑ " + esc(c) for c in v.high_risk_categories) or "None identified", BODY))
+    cl = v.checklists or {}
+    names = {"licences": "Licences and competencies", "sds": "Safety data sheets", "plant": "Plant and equipment",
+             "training": "Training", "permits": "Permits", "ppe": "PPE"}
+    story.append(Paragraph("Licences, SDS, plant, training, permits and PPE", H2))
+    story.append(_kv_table([(names[k], ", ".join(cl.get(k) or []) or "None") for k in names]))
+
+    story.append(Paragraph("Site-specific factors", H2))
+    sf = v.site_factors or {}
+    story.append(_kv_table([(label, sf.get(key) or "-") for key, label in ctx["factors"]]))
+
+    story.append(Paragraph("Job steps, hazards and controls", H2))
+    head = ["Job step", "Hazard", "Risk before", "Controls (type) and how they are implemented", "Risk after", "Responsible"]
+    data = [[Paragraph(f"<b>{h}</b>", SMALL) for h in head]]
+    ev = ctx.get("evidence") or {}
+    for i, s in enumerate(v.steps, 1):
+        first = True
+        for h in s.hazards:
+            r = ctx["ratings"][h.id]
+            lines = []
+            for c in h.controls:
+                t = f"• {esc(c.text)} <font color='#4A5070'>[{LEVEL_NAMES.get(c.level, c.level)}]</font>"
+                if c.implement:
+                    t += f"<br/>&nbsp;&nbsp;<i>{esc(c.implement)}</i>"
+                if c.custom:
+                    t += " <font color='#9A6200'>(not from the library)</font>"
+                if c.photo_required:
+                    got = ev.get(c.key)
+                    t += f" <font color='#384D94'>({TIMING.get(c.photo_timing, 'photo')}{': ' + got if got else ''})</font>"
+                lines.append(t)
+            lines.append(f"<font color='#4A5070'><b>Monitored and reviewed:</b> {esc(h.monitor)}</font>")
+            if h.after_reason:
+                lines.append(f"<font color='#9A6200'><b>Reason for rating:</b> {esc(h.after_reason)}</font>")
+            step_txt = f"<b>{i}. {esc(s.activity)}</b>" + ("<br/><font color='#B3261E'>High-risk work</font>" if s.high_risk else "")
+            data.append([Paragraph(step_txt if first else "", SMALL), Paragraph(esc(h.name), SMALL),
+                         _band_cell(r["before"], r["before_score"], f"{lk[h.likelihood_before]['letter']}{h.consequence_before}"),
+                         Paragraph("<br/>".join(lines), SMALL),
+                         _band_cell(r["after"], r["after_score"], f"{lk[h.likelihood_after]['letter']}{h.consequence_after}"),
+                         Paragraph(esc(h.responsible), SMALL)])
+            first = False
+        if not s.hazards:
+            data.append([Paragraph(f"<b>{i}. {esc(s.activity)}</b>", SMALL), "", "", "", "", ""])
+    t = Table(data, colWidths=[30 * mm, 28 * mm, 17 * mm, 72 * mm, 17 * mm, 16 * mm], repeatRows=1)
+    t.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), LIGHT), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                           ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#C9D2E8")),
+                           ("LEFTPADDING", (0, 0), (-1, -1), 3), ("RIGHTPADDING", (0, 0), (-1, -1), 3)]))
+    story.append(t)
+
+    # matrix legend
+    story.append(Paragraph("Risk matrix", H2))
+    b = m["bands"]
+    story.append(Paragraph(
+        f"Rating = likelihood × consequence (1 to 25). Low 1 to {b['low_max']}, Medium {b['low_max'] + 1} to {b['medium_max']}, "
+        f"High {b['medium_max'] + 1} to {b['high_max']}, Extreme {b['high_max'] + 1} to 25. Likelihood: "
+        + ", ".join(f"{x['letter']} {x['label']}" for x in reversed(m["likelihood"]))
+        + ". Consequence: " + ", ".join(f"{i} {x['label']}" for i, x in enumerate(m["consequence"], 1)) + ".", SMALL))
+
+    if v.consulted:
+        story.append(Paragraph("Consultation", H2))
+        story.append(_kv_table([(c["name"], " ".join(x for x in [c.get("when"), c.get("comment")] if x) or "Consulted")
+                                for c in v.consulted]))
+
+    hist = ctx.get("history") or []
+    if len(hist) > 1 or v.revision_reason:
+        story.append(Paragraph("Revision history", H2))
+        hd = [[Paragraph(f"<b>{x}</b>", SMALL) for x in ("Version", "Date", "Reason", "Changed by", "Approved by")]]
+        for h in hist:
+            hd.append([Paragraph(str(h["version"]), SMALL), Paragraph(h["date"], SMALL), Paragraph(esc(h["reason"]), SMALL),
+                       Paragraph(esc(h["author"]), SMALL), Paragraph(esc(h["approver"]), SMALL)])
+        ht = Table(hd, colWidths=[18 * mm, 32 * mm, 70 * mm, 30 * mm, 30 * mm])
+        ht.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), LIGHT), ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#C9D2E8"))]))
+        story.append(ht)
+
+    leg = ctx["legislation"]
+    story.append(Paragraph("References", H2))
+    story.append(Paragraph(esc(f"{leg.get('act')}; {leg.get('regulation')}; {leg.get('risk_standard')}."), SMALL))
+
+    story.append(Paragraph("Sign-on", H2))
+    story.append(Paragraph(esc(ctx["statement"]), BODY))
+    sig_rows = []
+    for so, f in ctx.get("signons") or []:
+        who = f"<b>{esc(so.name)}</b>" + (f", {esc(so.company)}" if so.company else "") + (" (guest)" if so.guest_link_id else "")
+        extra = ""
+        if so.licence_number:
+            extra += f"<br/>Licence {esc(so.licence_number)}"
+        if so.licence_warnings:
+            extra += "<br/><font color='#B3261E'>" + esc("; ".join(so.licence_warnings)) + "</font>"
+        sig_rows.append([Paragraph(f"{who}<br/>{fmt_dt(so.signed_at)}{extra}", BODY), _img(f, 60 * mm, 18 * mm)])
+    if sig_rows:
+        st = Table(sig_rows, colWidths=[100 * mm, 80 * mm])
+        st.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                                ("LINEBELOW", (0, 0), (-1, -1), 0.3, colors.HexColor("#C9D2E8"))]))
+        story.append(st)
+    elif job:
+        story.append(Paragraph("Nobody has signed this version for this job yet.", SMALL))
+    else:
+        story.append(Paragraph("Sign-ons are recorded per job in the app. Download the PDF from a job to include them.", SMALL))
+    dels = ctx.get("deliveries") or []
+    if dels:
+        story.append(Paragraph("Copies given to the principal contractor", H2))
+        story.append(_kv_table([(d.recipient, f"{d.method}, {fmt_dt(d.at)}") for d in dels]))
+    logo = ctx.get("logo")
+    doc.build(story, onFirstPage=_header(lh, path_for(logo) if logo else None),
+              onLaterPages=_header(lh, path_for(logo) if logo else None))
+    return buf.getvalue()
