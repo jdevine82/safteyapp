@@ -64,6 +64,7 @@ def list_users(admin: User = Depends(require_admin), db: DbSession = Depends(get
     users = db.scalars(select(User).order_by(User.active.desc(), User.name)).all()
     return {"users": [_admin_json(db, u) for u in users],
             "author_rule": get_setting(db, "author_cannot_approve_swms"),
+            "author_rule_sogs": get_setting(db, "author_cannot_approve_sogs"),
             "swms_approvers": sum(1 for u in users if u.active and u.can_approve_swms)}
 
 

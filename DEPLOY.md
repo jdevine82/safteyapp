@@ -178,8 +178,8 @@ sudo systemctl start b2b-safety
 ### After upgrading to phase 2 (SWMS)
 
 1. **Admin → Users and permissions**: turn on **Can approve SWMS** for the people who approve SWMS.
-   Authors may approve their own SWMS (your choice); switch on the "author can't approve" rule in
-   Admin → SWMS settings if you want a second person to check every SWMS.
+   Authors may approve their own SWMS (your choice); tick "Authors cannot approve their own SWMS"
+   on the same page if you want a second person to check every SWMS (there is a matching SOG rule).
 2. **Admin → SWMS settings**: check the risk bands and wording against your current SWMS template
    (they are placeholders), and the high-risk work categories.
 3. **Me → My licences and tickets**: each person adds their licences (or an admin adds them from

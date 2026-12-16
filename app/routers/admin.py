@@ -35,6 +35,7 @@ class LetterheadIn(BaseModel):
 
 class OtherSettingsIn(BaseModel):
     author_cannot_approve_swms: bool | None = None
+    author_cannot_approve_sogs: bool | None = None
     swms_review_months: int | None = None
     licence_reminder_days: list[int] | None = None
     ai_daily_limit: int | None = None
@@ -59,6 +60,7 @@ def get_settings(admin: User = Depends(require_admin), db: DbSession = Depends(g
                       "outbox_pending": db.scalar(select(func.count()).select_from(Sm8Outbox).where(Sm8Outbox.done_at.is_(None)))},
         "sms": {"configured": bool(db.get(Secret, sms.SECRET_NAME)), "sender": get_setting(db, "sms_sender")},
         "other": {"author_cannot_approve_swms": get_setting(db, "author_cannot_approve_swms"),
+                  "author_cannot_approve_sogs": get_setting(db, "author_cannot_approve_sogs"),
                   "swms_review_months": get_setting(db, "swms_review_months"),
                   "licence_reminder_days": get_setting(db, "licence_reminder_days"),
                   "ai_daily_limit": get_setting(db, "ai_daily_limit"),
