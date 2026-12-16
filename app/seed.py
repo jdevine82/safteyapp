@@ -3,7 +3,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session as DbSession
 
 from .models import Control, Hazard, TaskType, TaskTypeHazard
-from .seed_data import H, TASK_TYPES
+from .seed_data import CONSEQUENCE_CONTROLS, H, TASK_LICENCES, TASK_TYPES
 
 
 def seed_library(db: DbSession) -> None:
@@ -16,7 +16,8 @@ def seed_library(db: DbSession) -> None:
             db.flush()
             for i, (text, level, flags) in enumerate(controls):
                 db.add(Control(hazard_id=h.id, text=text, level=level, required="req" in flags,
-                               photo_required="photo" in flags, sort=i, status="approved"))
+                               photo_required="photo" in flags, sort=i, status="approved",
+                               effect="consequence" if text in CONSEQUENCE_CONTROLS else "likelihood"))
         hazards[key] = h
     for name, (keywords, high, roof, links) in TASK_TYPES.items():
         t = db.scalar(select(TaskType).where(TaskType.name == name))
@@ -27,4 +28,6 @@ def seed_library(db: DbSession) -> None:
             for hkey, reason in links:
                 db.add(TaskTypeHazard(task_type_id=t.id, hazard_id=hazards[hkey].id,
                                       required=reason is not None, required_reason=reason))
+        if not t.required_licences and TASK_LICENCES.get(name):
+            t.required_licences = TASK_LICENCES[name]
     db.commit()

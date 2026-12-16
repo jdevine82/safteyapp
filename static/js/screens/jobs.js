@@ -1,7 +1,7 @@
 import { api } from "../api.js";
 import { idb } from "../idb.js";
 import { go, isSuper, layout, mount, route, state } from "../core.js";
-import { esc, fmtDate, fmtTime, getPosition, icons, statusChip, toast } from "../ui.js";
+import { esc, fmtDate, fmtTime, getPosition, icons, jobChip, statusChip, toast } from "../ui.js";
 
 route("/jobs(?:/(today|week|all))?", async (scope = "today") => {
   let jobs;
@@ -13,9 +13,32 @@ route("/jobs(?:/(today|week|all))?", async (scope = "today") => {
       ${isSuper() && state.online ? '<div class="grow"></div><a class="btn small ghost" href="#/job-new">+ Job</a>' : ""}</div>
     <div class="list">${jobs.map((j) => `<a class="card link" href="#/job/${j.id}"><div class="row"><div class="grow">
       <div class="title">${esc(j.title)}</div><div class="muted">${esc(j.address)}${j.scheduled_start ? ", " + fmtDate(j.scheduled_start) : ""}</div></div>
-      ${j.stop_work ? '<span class="chip red">Stop work</span>' : statusChip(j.take5 ? j.take5.code : "needed")}</div></a>`).join("") || '<div class="muted">No jobs.</div>'}</div>
+      ${jobChip(j)}</div></a>`).join("") || '<div class="muted">No jobs.</div>'}</div>
     ${!state.online ? '<div class="notice">Offline: showing the jobs saved on this phone.</div>' : ""}` }));
 });
+
+function needsCard(j, tt, take5, sup) {
+  const sw = j.swms || { items: [], has_swms: false, ready: false };
+  const swRows = sw.items.map((it) => {
+    let chip;
+    if (!it.approved) chip = '<span class="chip amber">Not approved yet</span>';
+    else if (!it.i_signed && (it.crew || []).some((c) => c.user_id === state.me.id)) chip = `<span class="chip ${it.resign ? "red" : "amber"}">${it.resign ? "Changed: sign again" : "Sign it"}</span>`;
+    else if (it.blocked_by_photos && it.blocked_by_photos.length) chip = '<span class="chip red">Start photo needed</span>';
+    else chip = `<span class="chip ${it.all_signed ? "green" : "amber"}">${it.signed_count} of ${(it.crew || []).length} signed</span>`;
+    return `<a class="card link" href="#/job/${j.id}/swms/${it.swms_id}"><div class="row"><div class="grow"><b>SWMS ${esc(it.number)}${it.version ? " v" + it.version : ""}</b>
+      <div class="muted small">${esc(it.title)}</div>${it.pending ? '<div class="small" style="color:var(--amber);font-weight:600">Change waiting for approval: some steps on hold</div>' : ""}</div>${chip}</div></a>`;
+  }).join("");
+  return `<section class="card"><div class="title">What this job needs</div>
+    ${tt ? `<div class="muted small">Task: ${esc(tt.name)}${tt.guessed ? " (guessed from the job description)" : ""}</div>` : ""}
+    ${j.needs && j.needs.swms_required ? `<p class="err">${esc(j.needs.reasons[0])} Don't start until a SWMS is approved and signed.</p>` : ""}
+    ${swRows ? `<div class="list" style="margin-top:8px">${swRows}</div>` : ""}
+    ${sw.has_swms ? `<div class="row" style="margin-top:6px"><div class="grow">Take 5</div><span class="chip">Not needed, SWMS in place</span></div>
+      ${sw.ready ? '<div class="small" style="margin-top:6px;font-weight:600;color:var(--green)">Ready: everyone has signed</div>' : '<div class="small" style="margin-top:6px;font-weight:600;color:var(--amber)">Work can\'t start until everyone has signed and the start photos are in.</div>'}`
+      : `<div class="row" style="margin-top:6px"><div class="grow">Take 5</div>${statusChip(take5.code)}</div>
+      <a class="btn block" style="margin-top:8px" href="#/take5/new" id="t5">Start Take 5 for this job</a>`}
+    ${sup && state.online ? `<div class="row wrap" style="margin-top:8px"><a class="btn small secondary grow" href="#/swms-new?job=${j.id}">Write a SWMS</a>
+      <button class="btn small secondary grow" id="linksw">Use an existing SWMS</button></div><div id="linkbox"></div>` : ""}</section>`;
+}
 
 function emergencyCard(j) {
   const e = j.emergency || {};
@@ -55,15 +78,11 @@ route("/job/(\\d+)", async (id) => {
     <div><h2>${esc(j.title)}</h2><div class="muted">${esc(j.address)}. ${j.scheduled_start ? fmtDate(j.scheduled_start) + "." : ""} ${j.from_servicem8 ? "From ServiceM8" : "Made in the app"}${j.job_number ? ` #${esc(j.job_number)}` : ""}.</div></div>
     ${j.stop_work ? `<div class="card red"><div class="title">STOP WORK</div><p>${esc(j.stop_work_reason || "")}</p>
       ${sup && state.online ? '<label class="f" for="clrnote">What was checked before restarting?</label><textarea id="clrnote"></textarea><button class="btn block" id="clr" style="margin-top:8px">Clear stop work</button>' : "<p>Don't continue until a supervisor clears it.</p>"}</div>` : ""}
-    <section class="card"><div class="title">What this job needs</div>
-      ${tt ? `<div class="muted small">Task: ${esc(tt.name)}${tt.guessed ? " (guessed from the job description)" : ""}</div>` : ""}
-      ${j.needs && j.needs.swms_required ? `<p class="err">${esc(j.needs.reasons[0])} SWMS comes in phase 2: talk to your supervisor before starting.</p>` : ""}
-      <div class="row" style="margin-top:6px"><div class="grow">Take 5</div>${statusChip(take5.code)}</div>
-      <a class="btn block" style="margin-top:8px" href="#/take5/new" id="t5">Start Take 5 for this job</a></section>
+    ${needsCard(j, tt, take5, sup)}
     ${emergencyCard(j)}
     <div id="ci">${checkinCard(j, j.my_checkin)}</div>
-    ${j.forms && j.forms.length ? `<h3>Safety forms for this job (${j.forms.length})</h3><div class="list">${j.forms.map((f) => `<a class="card link" href="#/${f.type}/${f.id}">
-      <div class="row"><div class="grow"><div class="title">${esc(f.title)}</div><div class="muted small">${esc(f.who)}, ${fmtDate(f.at)}</div></div>${statusChip(f.status)}</div></a>`).join("")}</div>` : ""}
+    ${j.forms && j.forms.length ? `<h3>Safety forms for this job (${j.forms.length})</h3><div class="list">${j.forms.map((f) => `<a class="card link" href="${f.url || `#/${f.type}/${f.id}`}">
+      <div class="row"><div class="grow"><div class="title">${esc(f.title)}</div><div class="muted small">${esc(f.who)}${f.at ? ", " + fmtDate(f.at) : ""}</div></div>${statusChip(f.status)}</div></a>`).join("")}</div>` : ""}
     ${j.crew && j.crew.length ? `<div class="muted small">Crew: ${esc(j.crew.join(", "))}</div>` : ""}
     <div class="row"><a class="btn secondary grow" href="#/incident/new/hazard?job=${j.id}">Report incident</a>
       <a class="btn danger grow" href="#/incident/new/hazard?job=${j.id}&stop=1">Stop work</a></div>
@@ -72,9 +91,22 @@ route("/job/(\\d+)", async (id) => {
       <label class="f" for="cont">Emergency contact</label><input id="cont" type="text" value="${esc(j.emergency.contact || "")}">
       <label class="f" for="ttsel">Task type</label><select id="ttsel"><option value="">Guess from the description</option></select>
       <button class="btn block" id="savejob" style="margin-top:8px">Save</button></details>` : ""}` }), async (el) => {
-    el.querySelector("#t5").addEventListener("click", () => {
+    const t5 = el.querySelector("#t5");
+    if (t5) t5.addEventListener("click", () => {
       sessionStorage.setItem("take5-prefill", JSON.stringify({ job_id: j.id, task_type_id: tt ? tt.id : null }));
     });
+    const linksw = el.querySelector("#linksw");
+    if (linksw) linksw.onclick = async () => {
+      const list = await api(`/api/swms?status=approved${tt ? "&task_type_id=" + tt.id : ""}`);
+      const all = list.length ? list : await api("/api/swms?status=approved");
+      const box = el.querySelector("#linkbox");
+      box.innerHTML = `<div class="list" style="margin-top:8px">${all.map((s) => `<div class="row"><span class="grow"><b>${esc(s.number)}</b> ${esc(s.title)}<span class="muted small"> · used on ${s.used_on_jobs}</span></span>
+        <button class="btn small" data-link="${s.swms_id}">Use</button></div>`).join("") || '<div class="muted">No approved SWMS yet. Write one.</div>'}</div>`;
+      box.querySelectorAll("[data-link]").forEach((b) => b.onclick = async () => {
+        try { await api(`/api/swms/${b.dataset.link}/jobs`, { method: "POST", body: { job_id: j.id } }); toast("SWMS linked. The crew has been asked to sign."); go(`#/job/${id}`); }
+        catch (e) { toast(e.message); }
+      });
+    };
     const clr = el.querySelector("#clr");
     if (clr) clr.onclick = async () => {
       try { await api(`/api/jobs/${id}/clear-stop`, { method: "POST", body: { note: el.querySelector("#clrnote").value } }); toast("Stop work cleared"); go(`#/job/${id}`); }

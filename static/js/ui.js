@@ -114,8 +114,59 @@ export function statusChip(status) {
   const m = {
     submitted: ["green", "Done"], closed: ["green", "Closed"], awaiting_supervisor: ["red", "Waiting for supervisor"],
     part_complete: ["amber", "Photo still needed"], open: ["amber", "Open"], investigating: ["amber", "Investigating"],
-    done: ["green", "Done"], needed: ["amber", "Take 5 needed"], awaiting: ["red", "Waiting for supervisor"], part: ["amber", "Photo still needed"],
+    done: ["green", "Done"], needed: ["amber", "Take 5 needed"], needs_signature: ["amber", "Needs signature"], draft: ["amber", "Draft"], awaiting: ["red", "Waiting for supervisor"], part: ["amber", "Photo still needed"],
   };
   const [cls, label] = m[status] || ["", status];
   return `<span class="chip ${cls}">${esc(label)}</span>`;
+}
+
+// Take a photo with the camera and upload it straight away (online-only screens). Returns the file id.
+export async function takeAndUpload({ evidence = true } = {}) {
+  const f = await pickPhoto({ evidence });
+  if (!f) return null;
+  const blob = await compressImage(f);
+  const pos = await getPosition(5000);
+  const id = uuid();
+  const fd = new FormData();
+  fd.append("file", blob, "photo.jpg");
+  fd.append("id", id);
+  fd.append("kind", evidence ? "evidence" : "photo");
+  fd.append("taken_at", new Date().toISOString());
+  if (pos) { fd.append("lat", pos.lat); fd.append("lng", pos.lng); }
+  const { api } = await import("./api.js");
+  await api("/api/uploads/photo", { method: "POST", form: fd });
+  return id;
+}
+
+// ---- 5 x 5 risk matrix (mirrors app/services/risk.py)
+export const BANDS = ["low", "medium", "high", "extreme"];
+export function band(l, c, m) {
+  const s = l * c, b = m.bands;
+  return s <= b.low_max ? "low" : s <= b.medium_max ? "medium" : s <= b.high_max ? "high" : "extreme";
+}
+export function justifiedAfter(l, c, controls, effects) {
+  const red = { likelihood: 0, consequence: 0 }, soft = { likelihood: 0, consequence: 0 };
+  for (const k of controls) {
+    if (k.custom || !k.control_id) continue;
+    const eff = k.effect || "likelihood";
+    if (!(eff in red)) continue;
+    const n = Number(effects[k.level] || 0);
+    if (k.level === "administrative" || k.level === "ppe") soft[eff] += n; else red[eff] += n;
+  }
+  const cap = Number(effects.admin_ppe_cap ?? 1);
+  return [Math.max(1, l - red.likelihood - Math.min(cap, soft.likelihood)),
+          Math.max(1, c - red.consequence - Math.min(cap, soft.consequence))];
+}
+export function bandChip(b, prefix = "") {
+  const cls = { low: "green", medium: "amber", high: "red", extreme: "red extreme" }[b] || "";
+  return `<span class="chip ${cls}">${esc(prefix)}${esc(b ? b[0].toUpperCase() + b.slice(1) : "-")}</span>`;
+}
+
+// Job list chip: SWMS status when the job has a SWMS, otherwise Take 5 status.
+export function jobChip(j) {
+  if (j.stop_work) return '<span class="chip red">Stop work</span>';
+  const sw = j.swms;
+  if (sw && sw.has_swms) return sw.ready ? '<span class="chip green">SWMS signed</span>' : '<span class="chip amber">SWMS to sign</span>';
+  if (j.needs && j.needs.swms_required) return '<span class="chip red">No SWMS</span>';
+  return statusChip(j.take5 ? j.take5.code : "needed");
 }

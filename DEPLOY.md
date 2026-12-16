@@ -144,6 +144,46 @@ sudo -u b2b bash -c 'cd /opt/b2b-safety/app && git pull && .venv/bin/pip install
 sudo systemctl restart b2b-safety
 ```
 
+### 11a. Trying a new version before it goes to main
+
+New phases arrive on a branch first so you can try them on the dev server. Back up the database
+first (the upgrade adds tables), then switch to the branch. Replace `BRANCH` with the branch name
+from the pull request (for phase 2 it is `claude/project-thread-v57abp`).
+
+```bash
+sudo -u postgres pg_dump -Fc b2b > /tmp/b2b-before-upgrade.dump
+sudo -u b2b bash -c 'cd /opt/b2b-safety/app && git fetch origin BRANCH && git checkout BRANCH && git pull && .venv/bin/pip install -r requirements.txt && set -a && . ./.env && set +a && .venv/bin/python -m app.cli init-db'
+sudo systemctl restart b2b-safety
+```
+
+`init-db` upgrades the tables and adds any new starter library entries; it never deletes data.
+To go back to main afterwards (once the pull request is merged, main has everything):
+
+```bash
+sudo -u b2b bash -c 'cd /opt/b2b-safety/app && git checkout main && git pull'
+sudo systemctl restart b2b-safety
+```
+
+If an upgrade goes wrong and you want the old database back:
+
+```bash
+sudo systemctl stop b2b-safety
+sudo -u postgres dropdb b2b
+sudo -u postgres createdb -O b2b -E UTF8 -l C.UTF-8 -T template0 b2b
+sudo -u postgres pg_restore -d b2b /tmp/b2b-before-upgrade.dump
+sudo -u b2b bash -c 'cd /opt/b2b-safety/app && git checkout main'
+sudo systemctl start b2b-safety
+```
+
+### After upgrading to phase 2 (SWMS)
+
+1. **Admin → Users and permissions**: turn on **Can approve SWMS** for at least two people. With
+   the "author can't approve" rule on, whoever writes a SWMS needs someone else to approve it.
+2. **Admin → SWMS settings**: check the risk bands and wording against your current SWMS template
+   (they are placeholders), and the high-risk work categories.
+3. **Me → My licences and tickets**: each person adds their licences (or an admin adds them from
+   **Admin → Licence register**). SWMS sign-on warns when a required licence is missing or expired.
+
 ### 12. If something goes wrong
 
 ```bash

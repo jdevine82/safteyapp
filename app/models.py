@@ -1,4 +1,4 @@
-"""Database tables for phase 1."""
+"""Database tables."""
 from __future__ import annotations
 
 import uuid
@@ -214,6 +214,7 @@ class TaskType(Base):
     high_risk: Mapped[bool] = mapped_column(Boolean, default=False)
     needs_roof_screens: Mapped[bool] = mapped_column(Boolean, default=False)
     active: Mapped[bool] = mapped_column(Boolean, default=True)
+    required_licences: Mapped[list] = mapped_column(JSON, default=list)  # licence kinds checked at SWMS sign-on
 
 
 class Hazard(Base):
@@ -245,6 +246,8 @@ class Control(Base):
     level: Mapped[str] = mapped_column(String(20), default="administrative")
     required: Mapped[bool] = mapped_column(Boolean, default=False)
     photo_required: Mapped[bool] = mapped_column(Boolean, default=False)
+    # typical effect on the risk rating: lowers likelihood, lowers consequence, or neither
+    effect: Mapped[str] = mapped_column(String(20), default="likelihood")
     status: Mapped[str] = mapped_column(String(20), default="approved")
     added_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     sort: Mapped[int] = mapped_column(Integer, default=0)
@@ -448,3 +451,270 @@ class CheckIn(Base):
     acknowledged_at: Mapped[datetime | None] = mapped_column(TS)
     user: Mapped[User] = relationship(foreign_keys=[user_id])
     job: Mapped[Job | None] = relationship()
+
+
+# ================================================================ phase 2a: SWMS and licences
+class Licence(Base):
+    """Licence and ticket register (electrical, white card, working at heights, ARC ...)."""
+    __tablename__ = "licences"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(40))  # key from LICENCE_KINDS setting
+    number: Mapped[str | None] = mapped_column(String(80))
+    issued_on: Mapped[date | None] = mapped_column(Date)
+    expires_on: Mapped[date | None] = mapped_column(Date)  # None = no expiry (e.g. working at heights)
+    card_file_id: Mapped[str | None] = mapped_column(ForeignKey("files.id"))
+    verified_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    verified_at: Mapped[datetime | None] = mapped_column(TS)
+    reminded: Mapped[list] = mapped_column(JSON, default=list)  # reminder lead days already sent
+    created_at: Mapped[datetime] = mapped_column(TS, default=now)
+    user: Mapped[User] = relationship(foreign_keys=[user_id])
+
+
+class Swms(Base):
+    """A SWMS 'family'. Content lives in versions; a published version is never edited."""
+    __tablename__ = "swms"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    number: Mapped[str] = mapped_column(String(30), unique=True)  # BTB-SWMS-0001
+    title: Mapped[str] = mapped_column(String(200))
+    task_type_id: Mapped[int | None] = mapped_column(ForeignKey("task_types.id"))
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(TS, default=now)
+    current_version_id: Mapped[int | None] = mapped_column(ForeignKey("swms_versions.id", use_alter=True, name="fk_swms_current_version"))
+    review_due: Mapped[date | None] = mapped_column(Date)
+    review_flag: Mapped[str | None] = mapped_column(Text)  # why a review is needed (incident, near miss ...)
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)
+    task_type: Mapped[TaskType | None] = relationship()
+
+
+class SwmsVersion(Base):
+    __tablename__ = "swms_versions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    swms_id: Mapped[int] = mapped_column(ForeignKey("swms.id", ondelete="CASCADE"), index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    # draft | submitted | approved | superseded | rejected (rejected goes back to draft)
+    status: Mapped[str] = mapped_column(String(20), default="draft")
+    author_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(TS, default=now)
+    updated_at: Mapped[datetime] = mapped_column(TS, default=now, onupdate=now)
+    # header block (template): project or site, principal contractor, job task
+    site: Mapped[str] = mapped_column(String(300), default="")
+    principal_contractor: Mapped[str] = mapped_column(String(200), default="")
+    job_task: Mapped[str] = mapped_column(Text, default="")
+    # checklists: {"licences": [...], "sds": [...], "plant": [...], "training": [...], "permits": [...], "ppe": [...]}
+    checklists: Mapped[dict] = mapped_column(JSON, default=dict)
+    high_risk_categories: Mapped[list] = mapped_column(JSON, default=list)
+    # site-specific factors: site_conditions, other_trades, access, weather, nearby_services,
+    # emergency_arrangements, nearest_hospital
+    site_factors: Mapped[dict] = mapped_column(JSON, default=dict)
+    consulted: Mapped[list] = mapped_column(JSON, default=list)  # [{"name":..., "when":..., "comment":...}]
+    # revision details
+    revision_reason: Mapped[str | None] = mapped_column(String(40))
+    revision_note: Mapped[str | None] = mapped_column(Text)
+    revision_photo_ids: Mapped[list] = mapped_column(JSON, default=list)
+    based_on_version_id: Mapped[int | None] = mapped_column(ForeignKey("swms_versions.id"))
+    copied_from_swms_id: Mapped[int | None] = mapped_column(ForeignKey("swms.id"))
+    # approval
+    submitted_at: Mapped[datetime | None] = mapped_column(TS)
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    approved_at: Mapped[datetime | None] = mapped_column(TS)
+    decision_note: Mapped[str | None] = mapped_column(Text)
+    letterhead: Mapped[dict] = mapped_column(JSON, default=dict)  # snapshot at approval
+    pdf_file_id: Mapped[str | None] = mapped_column(ForeignKey("files.id"))
+    swms: Mapped[Swms] = relationship(foreign_keys=[swms_id])
+    author: Mapped[User] = relationship(foreign_keys=[author_id])
+    steps: Mapped[list["SwmsStep"]] = relationship(cascade="all, delete-orphan", order_by="SwmsStep.sort")
+
+
+class SwmsStep(Base):
+    __tablename__ = "swms_steps"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    version_id: Mapped[int] = mapped_column(ForeignKey("swms_versions.id", ondelete="CASCADE"), index=True)
+    key: Mapped[str] = mapped_column(String(36), default=new_uuid)  # stable across versions, for "what changed"
+    sort: Mapped[int] = mapped_column(Integer, default=0)
+    activity: Mapped[str] = mapped_column(String(300))
+    high_risk: Mapped[bool] = mapped_column(Boolean, default=False)
+    reviewed: Mapped[bool] = mapped_column(Boolean, default=False)
+    changed: Mapped[bool] = mapped_column(Boolean, default=False)  # changed or added in this revision
+    source: Mapped[str] = mapped_column(String(20), default="new")  # new | copied | library | ai
+    hazards: Mapped[list["SwmsHazard"]] = relationship(cascade="all, delete-orphan", order_by="SwmsHazard.sort")
+
+
+class SwmsHazard(Base):
+    __tablename__ = "swms_hazards"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    step_id: Mapped[int] = mapped_column(ForeignKey("swms_steps.id", ondelete="CASCADE"), index=True)
+    hazard_id: Mapped[int | None] = mapped_column(ForeignKey("hazards.id"))
+    name: Mapped[str] = mapped_column(String(200))
+    custom: Mapped[bool] = mapped_column(Boolean, default=False)
+    likelihood_before: Mapped[int] = mapped_column(Integer, default=3)
+    consequence_before: Mapped[int] = mapped_column(Integer, default=3)
+    likelihood_after: Mapped[int] = mapped_column(Integer, default=3)
+    consequence_after: Mapped[int] = mapped_column(Integer, default=3)
+    after_reason: Mapped[str | None] = mapped_column(Text)  # needed when after < what controls justify, or still high
+    responsible: Mapped[str] = mapped_column(String(120), default="")
+    monitor: Mapped[str] = mapped_column(Text, default="")  # how the controls are monitored and reviewed
+    sort: Mapped[int] = mapped_column(Integer, default=0)
+    controls: Mapped[list["SwmsControl"]] = relationship(cascade="all, delete-orphan", order_by="SwmsControl.sort")
+
+
+class SwmsControl(Base):
+    __tablename__ = "swms_controls"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    swms_hazard_id: Mapped[int] = mapped_column(ForeignKey("swms_hazards.id", ondelete="CASCADE"), index=True)
+    key: Mapped[str] = mapped_column(String(36), default=new_uuid)
+    control_id: Mapped[int | None] = mapped_column(ForeignKey("controls.id"))
+    text: Mapped[str] = mapped_column(String(300))
+    level: Mapped[str] = mapped_column(String(20), default="administrative")
+    custom: Mapped[bool] = mapped_column(Boolean, default=False)
+    implement: Mapped[str] = mapped_column(Text, default="")  # how it is put in place
+    photo_required: Mapped[bool] = mapped_column(Boolean, default=False)
+    photo_timing: Mapped[str] = mapped_column(String(20), default="before_start")  # before_start | before_step | during
+    sort: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class SwmsJob(Base):
+    """Which SWMS applies to which job. The job always uses the SWMS's current approved version."""
+    __tablename__ = "swms_jobs"
+    __table_args__ = (UniqueConstraint("swms_id", "job_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    swms_id: Mapped[int] = mapped_column(ForeignKey("swms.id", ondelete="CASCADE"), index=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), index=True)
+    linked_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    linked_at: Mapped[datetime] = mapped_column(TS, default=now)
+    swms: Mapped[Swms] = relationship()
+
+
+class SwmsSignOn(Base):
+    __tablename__ = "swms_signons"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    version_id: Mapped[int] = mapped_column(ForeignKey("swms_versions.id"), index=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id"), index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True)
+    guest_link_id: Mapped[int | None] = mapped_column(ForeignKey("swms_guest_links.id"))
+    name: Mapped[str] = mapped_column(String(120))
+    company: Mapped[str | None] = mapped_column(String(120))
+    phone: Mapped[str | None] = mapped_column(String(40))
+    licence_number: Mapped[str | None] = mapped_column(String(80))
+    licence_warnings: Mapped[list] = mapped_column(JSON, default=list)
+    signature_id: Mapped[int] = mapped_column(ForeignKey("signatures.id"))
+    signed_at: Mapped[datetime] = mapped_column(TS, default=now)
+
+
+class SwmsGuestLink(Base):
+    __tablename__ = "swms_guest_links"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    swms_id: Mapped[int] = mapped_column(ForeignKey("swms.id"))
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id"))
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(TS, default=now)
+    expires_at: Mapped[datetime] = mapped_column(TS)
+    cancelled_at: Mapped[datetime | None] = mapped_column(TS)
+
+
+class SwmsEvidence(Base):
+    """Photo proof that a 'photo required' SWMS control is in place on a job, or a supervisor override."""
+    __tablename__ = "swms_evidence"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id"), index=True)
+    control_key: Mapped[str] = mapped_column(String(36), index=True)  # SwmsControl.key (stable across versions)
+    file_id: Mapped[str | None] = mapped_column(ForeignKey("files.id"))
+    override_reason: Mapped[str | None] = mapped_column(Text)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    at: Mapped[datetime] = mapped_column(TS, default=now)
+
+
+class SwmsRevisionRequest(Base):
+    """A worker asks for a revision; the supervisor is told."""
+    __tablename__ = "swms_revision_requests"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    swms_id: Mapped[int] = mapped_column(ForeignKey("swms.id"), index=True)
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    note: Mapped[str] = mapped_column(Text)
+    at: Mapped[datetime] = mapped_column(TS, default=now)
+    closed_at: Mapped[datetime | None] = mapped_column(TS)
+
+
+class SwmsDelivery(Base):
+    """Principal contractor copy: who received it and when."""
+    __tablename__ = "swms_deliveries"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    version_id: Mapped[int] = mapped_column(ForeignKey("swms_versions.id"))
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id"))
+    recipient: Mapped[str] = mapped_column(String(200))
+    method: Mapped[str] = mapped_column(String(40))  # email | printed | shown on phone | other
+    by_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    at: Mapped[datetime] = mapped_column(TS, default=now)
+
+
+# ================================================================ phase 2b: equipment and chemical registers
+class Equipment(Base):
+    """Equipment register: power tools, leads and RCDs (test and tag), ladders, harnesses, EWPs."""
+    __tablename__ = "equipment"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(30), default="power_tool")
+    asset_tag: Mapped[str | None] = mapped_column(String(60), unique=True)
+    serial: Mapped[str | None] = mapped_column(String(80))
+    make_model: Mapped[str | None] = mapped_column(String(160))
+    assigned_to: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    location: Mapped[str | None] = mapped_column(String(160))  # e.g. "Ute 2", "Workshop"
+    interval_months: Mapped[int] = mapped_column(Integer, default=3)
+    next_due: Mapped[date | None] = mapped_column(Date, index=True)
+    expires_on: Mapped[date | None] = mapped_column(Date)  # end of service life (e.g. harness, lanyard)
+    status: Mapped[str] = mapped_column(String(20), default="in_service")  # in_service | out_of_service | retired
+    notes: Mapped[str | None] = mapped_column(Text)
+    reminded_for: Mapped[date | None] = mapped_column(Date)
+    created_at: Mapped[datetime] = mapped_column(TS, default=now)
+
+
+class EquipmentCheck(Base):
+    """A test and tag result or an inspection."""
+    __tablename__ = "equipment_checks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    equipment_id: Mapped[int] = mapped_column(ForeignKey("equipment.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(20), default="test_tag")  # test_tag | inspection
+    checked_on: Mapped[date] = mapped_column(Date)
+    result: Mapped[str] = mapped_column(String(10))  # pass | fail
+    tester: Mapped[str] = mapped_column(String(120))
+    tester_licence: Mapped[str | None] = mapped_column(String(80))
+    tag_colour: Mapped[str | None] = mapped_column(String(20))
+    next_due: Mapped[date | None] = mapped_column(Date)
+    notes: Mapped[str | None] = mapped_column(Text)
+    photo_file_id: Mapped[str | None] = mapped_column(ForeignKey("files.id"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(TS, default=now)
+
+
+class Chemical(Base):
+    """Chemical and refrigerant register with the safety data sheet."""
+    __tablename__ = "chemicals"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(20), default="chemical")  # refrigerant | chemical | gas
+    manufacturer: Mapped[str | None] = mapped_column(String(160))
+    hazards: Mapped[str | None] = mapped_column(Text)  # e.g. corrosive, flammable (A2L)
+    handling: Mapped[str | None] = mapped_column(Text)  # PPE and handling notes
+    first_aid: Mapped[str | None] = mapped_column(Text)
+    sds_file_id: Mapped[str | None] = mapped_column(ForeignKey("files.id"))
+    sds_issued_on: Mapped[date | None] = mapped_column(Date)
+    unit: Mapped[str] = mapped_column(String(20), default="kg")
+    quantity: Mapped[float] = mapped_column(Float, default=0.0)
+    location: Mapped[str | None] = mapped_column(String(160))
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(TS, default=now)
+
+
+class ChemicalMovement(Base):
+    """Stock in and out (refrigerant recovered, charged, bought). Quantity on the chemical is the running total."""
+    __tablename__ = "chemical_movements"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    chemical_id: Mapped[int] = mapped_column(ForeignKey("chemicals.id", ondelete="CASCADE"), index=True)
+    change: Mapped[float] = mapped_column(Float)  # + in, - out
+    reason: Mapped[str] = mapped_column(String(30))  # purchased | used | recovered | returned | stocktake
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id"))
+    note: Mapped[str | None] = mapped_column(Text)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    at: Mapped[datetime] = mapped_column(TS, default=now)

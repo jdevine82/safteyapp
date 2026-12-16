@@ -142,3 +142,32 @@ TASK_TYPES = {
 # Keywords that skip everything and show Call 000 and the incident form.
 EMERGENCY_WORDS = ["shock", "electrocuted", "injury", "injured", "fire", "collapse", "unconscious",
                    "bleeding", "fell", "fallen", "burn", "not breathing"]
+
+# Licences checked at SWMS sign-on, by task type (draft, for admin review).
+TASK_LICENCES = {
+    "Split system installation": ["electrical", "arc"],
+    "Light and fan installation": ["electrical"],
+    "Evaporative cooler service": ["electrical"],
+    "Evaporative cooler installation": ["electrical"],
+    "Electrical fault finding": ["electrical"],
+    "High bay lights": ["electrical"],
+    "Ductwork installation": [],
+    "Ducted air conditioner installation": ["electrical", "arc"],
+    "Light replacement (like-for-like)": ["electrical"],
+    "Split system deep clean": [],
+}
+
+# Controls that mainly lower the consequence rather than the likelihood.
+CONSEQUENCE_CONTROLS = [
+    "Insulated tools and RCD protected leads",
+    "Harness clipped to a rated anchor (restraint)",
+    "Harness clipped on in a boom EWP",
+    "Gloves and eye protection",
+    "Gloves, glasses and P2 mask",
+    "Cut-resistant gloves and long sleeves",
+    "P2 mask, gloves and long sleeves",
+    "P2 mask and gloves",
+    "Gloves when handling broken lamps",
+    "Hi-vis clothing",
+    "Hot work permit and fire extinguisher at hand",
+]

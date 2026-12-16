@@ -108,7 +108,7 @@ window.addEventListener("offline", () => { state.online = false; render(); });
 window.addEventListener("b2b:queue", async () => { await updateQueueCount(); });
 window.addEventListener("b2b:unauth", (e) => {
   if (String(e.detail).includes("Second factor")) return go("#/mfa");
-  if (!location.hash.startsWith("#/login") && !location.hash.startsWith("#/set-password")) {
+  if (!location.hash.startsWith("#/login") && !location.hash.startsWith("#/set-password") && !location.hash.startsWith("#/guest/")) {
     state.me = null; state.session = null; go("#/login");
   }
 });

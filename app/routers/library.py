@@ -40,7 +40,8 @@ def build_library(db: DbSession, user: User) -> dict:
         out_h.append({"id": h.id, "name": h.name, "category": h.category, "hint": h.hint,
                       "unchecked": h.status != "approved",
                       "controls": [{"id": c.id, "text": c.text, "level": c.level, "required": c.required,
-                                    "photo_required": c.photo_required, "unchecked": c.status != "approved"}
+                                    "photo_required": c.photo_required, "effect": c.effect,
+                                    "unchecked": c.status != "approved"}
                                    for c in ctls]})
     out_t = []
     for t in db.scalars(select(TaskType).where(TaskType.active.is_(True)).order_by(TaskType.name)):
@@ -49,6 +50,7 @@ def build_library(db: DbSession, user: User) -> dict:
         total = t5_per_type.get(t.id, 0)
         out_t.append({"id": t.id, "name": t.name, "keywords": t.keywords, "high_risk": t.high_risk,
                       "needs_roof_screens": t.needs_roof_screens, "jobs_count": total,
+                      "required_licences": t.required_licences or [],
                       "hazards": [{"hazard_id": l.hazard_id, "required": l.required, "reason": l.required_reason,
                                    "used": hz_use.get((t.id, l.hazard_id), 0)} for l in links],
                       "control_use": {str(cid): n for (tt, cid), n in ctl_use.items() if tt == t.id}})

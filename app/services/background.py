@@ -82,8 +82,44 @@ def remind_actions(db) -> None:
                                                Incident.insurer_notified_at.is_(None))):
         notify(db, supers, f"Notify the insurer about INC-{i.id}",
                f"Due {i.insurer_due_at:%d %b %H:%M} UTC", url=f"/#/incident/{i.id}", urgent=True)
+    remind_licences(db)
+    remind_swms_reviews(db)
+    from ..routers.registers import remind_equipment
+    remind_equipment(db)
     set_setting(db, key, today)
     db.commit()
+
+
+def remind_licences(db) -> None:
+    """Licence expiry reminders at the lead times in settings (default 60 and 30 days), to the holder and admins."""
+    from ..models import Licence
+    from .licences import label
+    leads = sorted(get_setting(db, "licence_reminder_days") or [60, 30], reverse=True)
+    admins = list(db.scalars(select(User).where(User.role == "admin", User.active.is_(True))))
+    today = date.today()
+    for l in db.scalars(select(Licence).where(Licence.expires_on.is_not(None))):
+        left = (l.expires_on - today).days
+        sent = list(l.reminded or [])
+        due = [d for d in leads if left <= d and d not in sent]
+        if left < 0 and "expired" not in sent:
+            due = ["expired"]
+        if not due:
+            continue
+        what = f"{l.user.name}'s {label(db, l.kind)}"
+        text = f"expired on {l.expires_on:%-d %b %Y}" if left < 0 else f"expires on {l.expires_on:%-d %b %Y} ({left} days)"
+        notify(db, [l.user], f"Your {label(db, l.kind)} {text}", "Renew it and add the new card in the app.",
+               url="/#/me/licences", email=True)
+        notify(db, admins, f"Licence {('expired' if left < 0 else 'expiring')}: {what}", text, url="/#/licences")
+        l.reminded = sent + due
+
+
+def remind_swms_reviews(db) -> None:
+    from ..models import Swms
+    supers = list(db.scalars(select(User).where(User.role.in_(["supervisor", "admin"]), User.active.is_(True))))
+    for sw in db.scalars(select(Swms).where(Swms.archived.is_(False), Swms.current_version_id.is_not(None),
+                                            Swms.review_due <= date.today(), Swms.review_flag.is_(None))):
+        sw.review_flag = f"Scheduled review was due {sw.review_due:%-d %b %Y}"
+        notify(db, supers, f"SWMS review due: {sw.number}", sw.title, url=f"/#/swms/{sw.id}")
 
 
 def sm8_tick(db) -> None:
