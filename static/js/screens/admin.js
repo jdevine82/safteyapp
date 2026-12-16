@@ -43,7 +43,9 @@ route("/admin/users", async () => {
     <p class="muted">Admins choose who can approve. Every change is logged.</p>
     <div class="card"><div class="muted small">RULE FOR EVERYONE</div>
       <label class="check" style="border:0;padding:0"><input type="checkbox" id="author" ${r.author_rule ? "checked" : ""}>
-      <span><span class="t">Authors cannot approve their own SWMS</span><span class="s">A second person must approve. ${r.swms_approvers < 2 && r.author_rule ? "You need at least two people with the SWMS switch on." : ""}</span></span></label></div>
+      <span><span class="t">Authors cannot approve their own SWMS</span><span class="s">A second person must approve. ${r.swms_approvers < 2 && r.author_rule ? "You need at least two people with the SWMS switch on." : ""}</span></span></label>
+      <label class="check" style="border:0;padding:0"><input type="checkbox" id="author_sog" ${r.author_rule_sogs ? "checked" : ""}>
+      <span><span class="t">Authors cannot publish their own SOGs</span><span class="s">A second approver must check each SOG.</span></span></label></div>
     ${r.users.map((u) => `<details class="card" ${u.active ? "" : 'style="opacity:.6"'}><summary class="row"><span class="title grow">${esc(u.name)}</span>
         <span class="chip ${u.role === "admin" ? "blue" : ""}">${role(u)}</span>${u.active ? "" : '<span class="chip red">Inactive</span>'}${u.has_password ? "" : '<span class="chip amber">No password yet</span>'}</summary>
       <div class="muted small">${esc(u.email)}${u.phone ? " · " + esc(u.phone) : ""} · ${u.devices} device(s) signed in${u.sm8_linked ? " · linked to ServiceM8" : ""}${u.mfa_enabled ? " · authenticator set up" : ""}</div>
@@ -76,6 +78,7 @@ route("/admin/users", async () => {
       box.querySelector("[data-copy]").onclick = () => navigator.clipboard.writeText(r.set_password_link).then(() => toast("Copied"));
     };
     const patch = async (id, body) => { try { await api(`/api/users/${id}`, { method: "PATCH", body }); toast("Saved"); } catch (e) { toast(e.message); go("#/admin/users"); } };
+    el.querySelector("#author_sog").onchange = async (e) => { await api("/api/admin/other-settings", { method: "PUT", body: { author_cannot_approve_sogs: e.target.checked } }); toast("Saved"); };
     el.querySelector("#author").onchange = async (e) => { await api("/api/admin/other-settings", { method: "PUT", body: { author_cannot_approve_swms: e.target.checked } }); toast("Saved"); };
     el.querySelectorAll("[data-k]").forEach((c) => c.onchange = () => patch(c.dataset.u, { [c.dataset.k]: c.checked }));
     el.querySelectorAll("[data-role]").forEach((s) => s.onchange = () => patch(s.dataset.role,

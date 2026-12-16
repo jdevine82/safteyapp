@@ -32,15 +32,21 @@ def build_library(db: DbSession, user: User) -> dict:
         .where(Take5Control.control_id.is_not(None))
         .group_by(Take5.task_type_id, Take5Control.control_id)).all()}
 
+    from ..models import Sog, SogVersion
+    hz_sogs: dict = {}
+    for sg, sv in db.execute(select(Sog, SogVersion).join(SogVersion, SogVersion.id == Sog.current_version_id)
+                             .where(Sog.archived.is_(False))).all():
+        for hid in sv.hazard_ids or []:
+            hz_sogs.setdefault(hid, []).append({"id": sg.id, "title": sg.title})
     out_h = []
     for h in hazards:
         ctls = [c for c in db.scalars(select(Control).where(Control.hazard_id == h.id, ctl_visible,
                                                             Control.status != "rejected"))]
         ctls.sort(key=lambda c: (LEVEL_ORDER.index(c.level) if c.level in LEVEL_ORDER else 9, c.sort))
-        out_h.append({"id": h.id, "name": h.name, "category": h.category, "hint": h.hint,
+        out_h.append({"id": h.id, "name": h.name, "category": h.category, "hint": h.hint, "sogs": hz_sogs.get(h.id, []),
                       "unchecked": h.status != "approved",
                       "controls": [{"id": c.id, "text": c.text, "level": c.level, "required": c.required,
-                                    "photo_required": c.photo_required, "effect": c.effect,
+                                    "photo_required": c.photo_required, "effect": c.effect, "sog_id": c.sog_id,
                                     "unchecked": c.status != "approved"}
                                    for c in ctls]})
     out_t = []

@@ -80,6 +80,7 @@ def version_json(db: DbSession, v: SwmsVersion, user: User, full: bool = True) -
         return d
     matrix, effects = get_setting(db, "risk_matrix"), get_setting(db, "control_effects")
     lib = S.library_effects(db, S.version_control_ids(v))
+    sog_of = S.control_sogs(db, S.version_control_ids(v))
     steps = []
     for s in v.steps:
         hz = []
@@ -92,7 +93,8 @@ def version_json(db: DbSession, v: SwmsVersion, user: User, full: bool = True) -
                        "controls": [{"key": c.key, "control_id": c.control_id, "text": c.text, "level": c.level,
                                      "custom": c.custom, "implement": c.implement, "photo_required": c.photo_required,
                                      "photo_timing": c.photo_timing,
-                                     "effect": lib.get(c.control_id, "none") if c.control_id else "none"}
+                                     "effect": lib.get(c.control_id, "none") if c.control_id else "none",
+                                     "sog": sog_of.get(c.control_id) if c.control_id else None}
                                     for c in h.controls]})
         steps.append({"key": s.key, "activity": s.activity, "high_risk": s.high_risk, "reviewed": s.reviewed,
                       "changed": s.changed, "source": s.source, "hazards": hz})
@@ -106,7 +108,7 @@ def version_json(db: DbSession, v: SwmsVersion, user: User, full: bool = True) -
                      "note": v.revision_note, "photos": [sign_file_link(f) for f in v.revision_photo_ids or []],
                      "based_on_version": db.get(SwmsVersion, v.based_on_version_id).version if v.based_on_version_id else None}
         if v.based_on_version_id else None,
-        "decision_note": v.decision_note,
+        "decision_note": v.decision_note, "minor": v.minor,
         "submitted_at": v.submitted_at.isoformat() if v.submitted_at else None,
         "problems": S.problems(db, v) if v.status == "draft" else [],
         "required": S.required_items(db, sw.task_type),
@@ -331,6 +333,7 @@ def submit(version_id: int, request: Request, user: User = Depends(current_user)
 
 class DecisionIn(BaseModel):
     note: str | None = None
+    minor: bool = False  # approve only: a typo or wording fix, earlier sign-ons carry over
 
 
 @router.post("/versions/{version_id}/approve")
@@ -347,6 +350,15 @@ def approve(version_id: int, body: DecisionIn, request: Request, user: User = De
     if old:
         old.status = "superseded"
     v.status, v.approved_by, v.approved_at, v.decision_note = "approved", user.id, now(), (body.note or "").strip() or None
+    minor = bool(old and body.minor)
+    if old and body.minor and not (body.note or "").strip():
+        raise HTTPException(400, "Say what the minor change was.")
+    v.minor = minor
+    if minor:
+        for so in db.scalars(select(SwmsSignOn).where(SwmsSignOn.version_id == old.id)).all():
+            db.add(SwmsSignOn(version_id=v.id, job_id=so.job_id, user_id=so.user_id, guest_link_id=so.guest_link_id,
+                              name=so.name, company=so.company, phone=so.phone, licence_number=so.licence_number,
+                              licence_warnings=so.licence_warnings, signature_id=so.signature_id, signed_at=so.signed_at))
     v.letterhead = get_setting(db, "letterhead")
     sw.current_version_id = v.id
     sw.review_due = S.review_due_date(db)
@@ -382,6 +394,8 @@ def approve(version_id: int, body: DecisionIn, request: Request, user: User = De
                              f"SWMS {sw.number} version {v.version} approved by {user.name}. "
                              "Crew must sign on in the safety app before starting.")
         crew = S.crew_of(db, job)
+        if minor:
+            continue  # nobody needs to sign again
         title = (f"SWMS changed: sign on again for {job.title}" if old else f"Sign the SWMS for {job.title}")
         body_txt = (f"{sw.title} version {v.version}. Read what changed and sign before you continue."
                     if old else f"{sw.title}. Read and sign before work starts.")
@@ -392,7 +406,7 @@ def approve(version_id: int, body: DecisionIn, request: Request, user: User = De
         notify(db, admins, "New controls or hazards to check", "From SWMS " + sw.number + ": " + "; ".join(custom)[:250],
                url="/#/admin/library")
     audit(db, user.id, "swms.approved", "swms_version", v.id, request, number=sw.number, version=v.version,
-          superseded=old.version if old else None, note=body.note)
+          superseded=old.version if old else None, note=body.note, minor=minor)
     db.commit()
     return version_json(db, v, user)
 

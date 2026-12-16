@@ -85,7 +85,10 @@ def test_draft_rules_author_rule_and_approval(api, api2, db):
     v3 = api.put(f"/api/swms/versions/{v['id']}", json=_fill_ready(v2)).json()
     assert v3["problems"] == []
     assert api.post(f"/api/swms/versions/{v['id']}/submit").status_code == 200
-    # the author can't approve their own SWMS (Beau has the switch)
+    # with the author rule switched on, the author can't approve their own SWMS (Beau has the switch)
+    from app.services.settings_store import set_setting
+    set_setting(db, "author_cannot_approve_swms", True)
+    db.commit()
     r = api.post(f"/api/swms/versions/{v['id']}/approve", json={})
     assert r.status_code == 403 and "wrote" in r.json()["detail"]
     # a worker can't approve

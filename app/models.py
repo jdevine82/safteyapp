@@ -248,6 +248,7 @@ class Control(Base):
     photo_required: Mapped[bool] = mapped_column(Boolean, default=False)
     # typical effect on the risk rating: lowers likelihood, lowers consequence, or neither
     effect: Mapped[str] = mapped_column(String(20), default="likelihood")
+    sog_id: Mapped[int | None] = mapped_column(ForeignKey("sogs.id", use_alter=True, name="fk_controls_sog"))
     status: Mapped[str] = mapped_column(String(20), default="approved")
     added_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     sort: Mapped[int] = mapped_column(Integer, default=0)
@@ -519,6 +520,8 @@ class SwmsVersion(Base):
     approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
     approved_at: Mapped[datetime | None] = mapped_column(TS)
     decision_note: Mapped[str | None] = mapped_column(Text)
+    # minor change (typo, wording): the approver ticks it and earlier sign-ons carry over
+    minor: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     letterhead: Mapped[dict] = mapped_column(JSON, default=dict)  # snapshot at approval
     pdf_file_id: Mapped[str | None] = mapped_column(ForeignKey("files.id"))
     swms: Mapped[Swms] = relationship(foreign_keys=[swms_id])
@@ -718,3 +721,106 @@ class ChemicalMovement(Base):
     note: Mapped[str | None] = mapped_column(Text)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     at: Mapped[datetime] = mapped_column(TS, default=now)
+
+
+# ---------------------------------------------------------------- SOGs (standard operating guidelines)
+class Sog(Base):
+    __tablename__ = "sogs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    number: Mapped[str] = mapped_column(String(30), unique=True)  # BTB-SOG-001
+    title: Mapped[str] = mapped_column(String(200))
+    created_by: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(TS, default=now)
+    current_version_id: Mapped[int | None] = mapped_column(ForeignKey("sog_versions.id", use_alter=True, name="fk_sogs_current_version"))
+    archived: Mapped[bool] = mapped_column(Boolean, default=False)
+
+
+class SogVersion(Base):
+    __tablename__ = "sog_versions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sog_id: Mapped[int] = mapped_column(ForeignKey("sogs.id", ondelete="CASCADE"), index=True)
+    version: Mapped[int] = mapped_column(Integer, default=1)
+    status: Mapped[str] = mapped_column(String(20), default="draft")  # draft | submitted | published | superseded
+    author_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(TS, default=now)
+    updated_at: Mapped[datetime] = mapped_column(TS, default=now, onupdate=now)
+    purpose: Mapped[str] = mapped_column(Text, default="")
+    scope: Mapped[str] = mapped_column(Text, default="")
+    steps: Mapped[list] = mapped_column(JSON, default=list)  # [{"text":..., "warning":...}]
+    ppe: Mapped[list] = mapped_column(JSON, default=list)
+    equipment: Mapped[list] = mapped_column(JSON, default=list)
+    hazard_ids: Mapped[list] = mapped_column(JSON, default=list)
+    control_ids: Mapped[list] = mapped_column(JSON, default=list)  # library controls that say "follow this SOG"
+    references: Mapped[str] = mapped_column(Text, default="")
+    change_note: Mapped[str | None] = mapped_column(Text)
+    # material change: everyone must re-acknowledge and linked competency sign-offs need a refresher
+    material: Mapped[bool] = mapped_column(Boolean, default=True)
+    effective_date: Mapped[date | None] = mapped_column(Date)
+    submitted_at: Mapped[datetime | None] = mapped_column(TS)
+    approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    approved_at: Mapped[datetime | None] = mapped_column(TS)
+    decision_note: Mapped[str | None] = mapped_column(Text)
+    sog: Mapped[Sog] = relationship(foreign_keys=[sog_id])
+
+
+class SogAck(Base):
+    __tablename__ = "sog_acks"
+    __table_args__ = (UniqueConstraint("version_id", "user_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    version_id: Mapped[int] = mapped_column(ForeignKey("sog_versions.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    acknowledged_at: Mapped[datetime] = mapped_column(TS, default=now)
+
+
+# ---------------------------------------------------------------- competency sign-offs (pass-outs)
+class CompetencyItem(Base):
+    __tablename__ = "competency_items"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    sog_id: Mapped[int | None] = mapped_column(ForeignKey("sogs.id"))
+    risk: Mapped[str] = mapped_column(String(10), default="low")  # low | high
+    key_points: Mapped[list] = mapped_column(JSON, default=list)  # ["Isolate at the board", ...]
+    video_url: Mapped[str | None] = mapped_column(String(500))
+    # [{"q":..., "options":[...], "answer": 0, "why":..., "photo_id": null}]
+    questions: Mapped[list] = mapped_column(JSON, default=list)
+    questions_approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    questions_approved_at: Mapped[datetime | None] = mapped_column(TS)
+    pass_mark: Mapped[int | None] = mapped_column(Integer)  # percent; None = the business default
+    refresher_months: Mapped[int] = mapped_column(Integer, default=24)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(TS, default=now)
+
+
+class CompetencyAttempt(Base):
+    __tablename__ = "competency_attempts"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("competency_items.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    answers: Mapped[list] = mapped_column(JSON, default=list)
+    score: Mapped[int] = mapped_column(Integer)  # percent
+    passed: Mapped[bool] = mapped_column(Boolean)
+    created_at: Mapped[datetime] = mapped_column(TS, default=now)
+
+
+class CompetencySignoff(Base):
+    __tablename__ = "competency_signoffs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    item_id: Mapped[int] = mapped_column(ForeignKey("competency_items.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    # practical_due (high risk, quiz passed) | competent | needs_practice | superseded
+    status: Mapped[str] = mapped_column(String(20), default="practical_due")
+    sog_version_id: Mapped[int | None] = mapped_column(ForeignKey("sog_versions.id"))
+    quiz_score: Mapped[int | None] = mapped_column(Integer)
+    quiz_tries: Mapped[int] = mapped_column(Integer, default=1)
+    quiz_at: Mapped[datetime | None] = mapped_column(TS)
+    supervisor_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    checks: Mapped[list] = mapped_column(JSON, default=list)  # [{"point":..., "told": true, "showed": true}]
+    photo_id: Mapped[str | None] = mapped_column(ForeignKey("files.id"))
+    note: Mapped[str | None] = mapped_column(Text)
+    worker_signature_id: Mapped[int | None] = mapped_column(ForeignKey("signatures.id"))
+    supervisor_signature_id: Mapped[int | None] = mapped_column(ForeignKey("signatures.id"))
+    signed_off_at: Mapped[datetime | None] = mapped_column(TS)
+    refresh_due: Mapped[date | None] = mapped_column(Date)
+    refresh_flag: Mapped[str | None] = mapped_column(Text)  # e.g. "SOG changed (version 2)"
+    reminded: Mapped[list] = mapped_column(JSON, default=list)
+    created_at: Mapped[datetime] = mapped_column(TS, default=now)

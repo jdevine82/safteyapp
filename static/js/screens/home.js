@@ -116,6 +116,8 @@ route("/library", async () => {
   mount(layout({ title: "Library", backTo: false, body: `
     ${state.online ? `<div class="list">
       <a class="card link" href="#/swms?status=approved"><div class="title">SWMS</div><div class="muted small">Approved safe work method statements</div></a>
+      <a class="card link" href="#/sogs"><div class="title">SOGs</div><div class="muted small">Standard operating guidelines to read and follow</div></a>
+      <a class="card link" href="#/competency"><div class="title">Competency sign-offs</div><div class="muted small">Training questions and practical checks</div></a>
       <a class="card link" href="#/equipment"><div class="title">Equipment register</div><div class="muted small">Test and tag, ladders, harnesses, EWPs</div></a>
       <a class="card link" href="#/chemicals"><div class="title">Chemicals and refrigerants</div><div class="muted small">Safety data sheets, handling and stock</div></a>
     </div>` : ""}

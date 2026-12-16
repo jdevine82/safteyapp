@@ -231,6 +231,7 @@ async function step4() {
     const rk = (lvl) => `<button type="button" class="${lvl}" data-risk="${h.key}" data-lvl="${lvl}" aria-pressed="${h.residual_risk === lvl}">${lvl[0].toUpperCase() + lvl.slice(1)}</button>`;
     parts.push(`<section class="card" style="display:flex;flex-direction:column;gap:8px">
       <div class="title">${esc(h.name)}</div>
+      ${(((h.hazard_id && hazardById(h.hazard_id)) || {}).sogs || []).map((g) => `<a class="small" href="#/sog/${g.id}" target="_blank">SOG: ${esc(g.title)}</a>`).join("")}
       ${ctl.join("") || '<div class="muted">No library controls for this hazard. Add your own below.</div>'}
       <div class="row"><input type="text" placeholder="Add your own control" data-own="${h.key}" class="grow">
         <button class="btn small" data-addown="${h.key}" aria-label="Add your own control">+ Add</button></div>

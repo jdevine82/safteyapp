@@ -35,6 +35,9 @@ route("/job/(\\d+)/swms/(\\d+)", async (jid, sid) => {
     ${it.pending ? `<div class="card amber"><div class="title">A change is waiting for approval</div><p>Step${it.pending.steps_on_hold.length === 1 ? "" : "s"} ${it.pending.steps_on_hold.join(", ") || "-"} ${it.pending.steps_on_hold.length === 1 ? "is" : "are"} on hold. Don't do ${it.pending.steps_on_hold.length === 1 ? "it" : "them"} until the new version is approved.</p></div>` : ""}
     ${it.blocked_by_photos.length ? `<div class="card red"><div class="title">Work can't start yet</div><p>${it.blocked_by_photos.length} control photo${it.blocked_by_photos.length === 1 ? " is" : "s are"} needed before the job starts.</p></div>` : ""}
     <section class="card"><div class="row"><div class="title grow">Sign-on</div><span class="chip ${it.all_signed ? "green" : "amber"}">${it.signed_count} of ${(it.crew || []).length} crew</span></div>${crew}${guests}</section>
+    ${(it.competency_warnings || []).length ? `<section class="card amber"><div class="title">Competency gaps</div><p class="small">These crew aren't signed off for equipment or procedures this SWMS relies on.</p>
+      ${it.competency_warnings.map((w) => `<div class="row"><span class="grow">${esc(w.name)}: ${esc(w.item)}</span><span class="chip amber">${esc(w.label)}</span></div>`).join("")}
+      <a class="btn small secondary" href="#/competency/register" style="margin-top:6px">Competency register</a></section>` : ""}
     <h3>Job steps</h3>${stepsReadHtml(v, { onHold })}
     ${it.photos.length ? `<h3>Control photos</h3><div class="list">${photoRows}</div><div class="muted small">Photos come from the camera, with the time, job and your position.</div>` : ""}
     ${it.i_signed ? '<div class="card green"><div class="title">You have signed this version</div></div>' : `<section class="card"><div class="title">Sign on</div>

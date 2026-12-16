@@ -16,6 +16,8 @@ import "./screens/swms.js";
 import "./screens/swms_job.js";
 import "./screens/licences.js";
 import "./screens/registers.js";
+import "./screens/sogs.js";
+import "./screens/competency.js";
 
 async function boot() {
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("/sw.js").catch(() => {});

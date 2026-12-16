@@ -86,6 +86,8 @@ def remind_actions(db) -> None:
     remind_swms_reviews(db)
     from ..routers.registers import remind_equipment
     remind_equipment(db)
+    from ..routers.competency import remind_refreshers
+    remind_refreshers(db)
     set_setting(db, key, today)
     db.commit()
 
