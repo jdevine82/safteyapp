@@ -113,8 +113,14 @@ route("/library", async () => {
   if (!lib) throw new Error("The library isn't on this phone yet. Open the app once with signal.");
   const hz = Object.fromEntries(lib.hazards.map((h) => [h.id, h]));
   const level = { eliminate: "Remove the hazard", substitute: "Substitute", isolate: "Isolate", engineer: "Engineering", administrative: "Procedure", ppe: "PPE" };
-  mount(layout({ title: "Hazard library", backTo: false, body: `
-    <p class="muted">Hazards and controls for each task type, strongest controls first. ${isSuper() ? "" : ""}</p>
+  mount(layout({ title: "Library", backTo: false, body: `
+    ${state.online ? `<div class="list">
+      <a class="card link" href="#/swms?status=approved"><div class="title">SWMS</div><div class="muted small">Approved safe work method statements</div></a>
+      <a class="card link" href="#/equipment"><div class="title">Equipment register</div><div class="muted small">Test and tag, ladders, harnesses, EWPs</div></a>
+      <a class="card link" href="#/chemicals"><div class="title">Chemicals and refrigerants</div><div class="muted small">Safety data sheets, handling and stock</div></a>
+    </div>` : ""}
+    <h3>Hazard library</h3>
+    <p class="muted">Hazards and controls for each task type, strongest controls first.</p>
     ${lib.task_types.map((t) => `<details class="card"><summary class="title">${esc(t.name)} ${t.high_risk ? '<span class="chip red">SWMS required</span>' : ""}</summary>
       ${t.hazards.map((l) => { const h = hz[l.hazard_id]; if (!h) return ""; return `<div style="margin-top:10px"><b>${esc(h.name)}</b> ${l.required ? '<span class="chip red">Required</span>' : ""}
         <ul>${h.controls.map((c) => `<li>${esc(c.text)} <span class="ctl-level">${level[c.level] || c.level}</span>${c.photo_required ? ' <span class="chip blue">Photo</span>' : ""}</li>`).join("")}</ul></div>`; }).join("")}

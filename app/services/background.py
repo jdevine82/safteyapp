@@ -84,6 +84,8 @@ def remind_actions(db) -> None:
                f"Due {i.insurer_due_at:%d %b %H:%M} UTC", url=f"/#/incident/{i.id}", urgent=True)
     remind_licences(db)
     remind_swms_reviews(db)
+    from ..routers.registers import remind_equipment
+    remind_equipment(db)
     set_setting(db, key, today)
     db.commit()
 

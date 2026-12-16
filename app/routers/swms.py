@@ -801,6 +801,11 @@ SWMS_SETTING_KEYS = ["risk_matrix", "control_effects", "high_risk_categories", "
 @config_router.get("/api/swms-config")
 def swms_config(user: User = Depends(current_user), db: DbSession = Depends(get_db)):
     d = {k: get_setting(db, k) for k in SWMS_SETTING_KEYS}
+    # safety data sheets on file can be ticked in a SWMS
+    from ..models import Chemical
+    sds = [c.name for c in db.scalars(select(Chemical).where(Chemical.active.is_(True), Chemical.sds_file_id.is_not(None))
+                                      .order_by(Chemical.name))]
+    d["swms_checklist_options"]["sds"] = sorted(set(d["swms_checklist_options"].get("sds", []) + sds))
     d["site_factors"] = [{"key": k, "label": l} for k, l in S.SITE_FACTORS]
     d["revision_reasons"] = [{"key": k, "label": l} for k, l in S.REVISION_REASONS.items()]
     d["default_monitor"] = S.DEFAULT_MONITOR

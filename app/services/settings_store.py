@@ -102,6 +102,23 @@ DEFAULTS: dict = {
     "swms_review_months": 12,
     "licence_reminder_days": [60, 30],
     "guest_link_days": 14,
+    # Equipment kinds and default check intervals. Test and tag on construction sites is every
+    # 3 months under AS/NZS 3760 (to confirm); ladders and harnesses are inspected by the user and
+    # periodically by a competent person (interval to confirm with the business).
+    "equipment_kinds": {
+        "power_tool": {"label": "Power tool", "check": "test_tag", "months": 3},
+        "lead": {"label": "Extension lead or power board", "check": "test_tag", "months": 3},
+        "rcd": {"label": "Portable RCD", "check": "test_tag", "months": 3},
+        "ladder": {"label": "Ladder", "check": "inspection", "months": 6},
+        "harness": {"label": "Harness or lanyard", "check": "inspection", "months": 6},
+        "anchor": {"label": "Portable roof anchor", "check": "inspection", "months": 12},
+        "ewp": {"label": "EWP or scissor lift", "check": "inspection", "months": 12},
+        "gas": {"label": "Gas cylinder or regulator", "check": "inspection", "months": 12},
+        "test_instrument": {"label": "Test instrument (calibration)", "check": "inspection", "months": 12},
+        "other": {"label": "Other", "check": "inspection", "months": 12},
+    },
+    "equipment_due_soon_days": 14,
+    "sds_max_age_years": 5,
     "ai_daily_limit": 100,
     "ai_monthly_limit_usd": 30,
     "checkin": {

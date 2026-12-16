@@ -647,3 +647,74 @@ class SwmsDelivery(Base):
     method: Mapped[str] = mapped_column(String(40))  # email | printed | shown on phone | other
     by_user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
     at: Mapped[datetime] = mapped_column(TS, default=now)
+
+
+# ================================================================ phase 2b: equipment and chemical registers
+class Equipment(Base):
+    """Equipment register: power tools, leads and RCDs (test and tag), ladders, harnesses, EWPs."""
+    __tablename__ = "equipment"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(30), default="power_tool")
+    asset_tag: Mapped[str | None] = mapped_column(String(60), unique=True)
+    serial: Mapped[str | None] = mapped_column(String(80))
+    make_model: Mapped[str | None] = mapped_column(String(160))
+    assigned_to: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    location: Mapped[str | None] = mapped_column(String(160))  # e.g. "Ute 2", "Workshop"
+    interval_months: Mapped[int] = mapped_column(Integer, default=3)
+    next_due: Mapped[date | None] = mapped_column(Date, index=True)
+    expires_on: Mapped[date | None] = mapped_column(Date)  # end of service life (e.g. harness, lanyard)
+    status: Mapped[str] = mapped_column(String(20), default="in_service")  # in_service | out_of_service | retired
+    notes: Mapped[str | None] = mapped_column(Text)
+    reminded_for: Mapped[date | None] = mapped_column(Date)
+    created_at: Mapped[datetime] = mapped_column(TS, default=now)
+
+
+class EquipmentCheck(Base):
+    """A test and tag result or an inspection."""
+    __tablename__ = "equipment_checks"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    equipment_id: Mapped[int] = mapped_column(ForeignKey("equipment.id", ondelete="CASCADE"), index=True)
+    kind: Mapped[str] = mapped_column(String(20), default="test_tag")  # test_tag | inspection
+    checked_on: Mapped[date] = mapped_column(Date)
+    result: Mapped[str] = mapped_column(String(10))  # pass | fail
+    tester: Mapped[str] = mapped_column(String(120))
+    tester_licence: Mapped[str | None] = mapped_column(String(80))
+    tag_colour: Mapped[str | None] = mapped_column(String(20))
+    next_due: Mapped[date | None] = mapped_column(Date)
+    notes: Mapped[str | None] = mapped_column(Text)
+    photo_file_id: Mapped[str | None] = mapped_column(ForeignKey("files.id"))
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(TS, default=now)
+
+
+class Chemical(Base):
+    """Chemical and refrigerant register with the safety data sheet."""
+    __tablename__ = "chemicals"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    kind: Mapped[str] = mapped_column(String(20), default="chemical")  # refrigerant | chemical | gas
+    manufacturer: Mapped[str | None] = mapped_column(String(160))
+    hazards: Mapped[str | None] = mapped_column(Text)  # e.g. corrosive, flammable (A2L)
+    handling: Mapped[str | None] = mapped_column(Text)  # PPE and handling notes
+    first_aid: Mapped[str | None] = mapped_column(Text)
+    sds_file_id: Mapped[str | None] = mapped_column(ForeignKey("files.id"))
+    sds_issued_on: Mapped[date | None] = mapped_column(Date)
+    unit: Mapped[str] = mapped_column(String(20), default="kg")
+    quantity: Mapped[float] = mapped_column(Float, default=0.0)
+    location: Mapped[str | None] = mapped_column(String(160))
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(TS, default=now)
+
+
+class ChemicalMovement(Base):
+    """Stock in and out (refrigerant recovered, charged, bought). Quantity on the chemical is the running total."""
+    __tablename__ = "chemical_movements"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    chemical_id: Mapped[int] = mapped_column(ForeignKey("chemicals.id", ondelete="CASCADE"), index=True)
+    change: Mapped[float] = mapped_column(Float)  # + in, - out
+    reason: Mapped[str] = mapped_column(String(30))  # purchased | used | recovered | returned | stocktake
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id"))
+    note: Mapped[str | None] = mapped_column(Text)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    at: Mapped[datetime] = mapped_column(TS, default=now)
