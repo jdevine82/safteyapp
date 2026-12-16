@@ -128,6 +128,11 @@ DEFAULTS: dict = {
     # form builder and permits
     "author_cannot_approve_forms": False,
     "permit_issuer_not_requester": True,
+    # working at heights (placeholders to confirm with the business). Minimum anchor ratings per person
+    # follow the usual AS/NZS 1891.4 figures: 12 kN restraint, 15 kN fall arrest.
+    "anchor_min_kn": {"restraint": 12, "arrest": 15},
+    "anchor_inspection_months": 12,
+    "rescuer_competency_item": "Rescue from height",
     "ai_daily_limit": 100,
     "ai_monthly_limit_usd": 30,
     "checkin": {

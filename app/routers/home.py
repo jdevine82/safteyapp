@@ -114,6 +114,15 @@ def home(user: User = Depends(current_user), db: DbSession = Depends(get_db)):
                                                                       (Swms.review_due <= today) | Swms.review_flag.is_not(None)))
         if due:
             attention.append({"kind": "amber", "text": f"{due} SWMS due for review", "url": "#/swms?status=review"})
+        from ..models import SwmsSignOn
+        certs = db.execute(select(SwmsSignOn.job_id, SwmsSignOn.version_id).where(
+            SwmsSignOn.cert_file_id.is_not(None), SwmsSignOn.cert_checked_at.is_(None),
+            SwmsSignOn.signed_at >= now() - timedelta(days=30))).all()
+        if certs:
+            jid, vid = certs[0]
+            sv = db.get(SwmsVersion, vid)
+            attention.append({"kind": "red", "text": f"{len(certs)} guest working at heights certificate{'s' if len(certs) > 1 else ''} to check",
+                              "url": f"#/job/{jid}/swms/{sv.swms_id}"})
         waiting = db.scalar(select(func.count()).select_from(Take5).where(Take5.status == "awaiting_supervisor"))
         if waiting:
             attention.append({"kind": "red", "text": f"{waiting} Take 5 waiting for a supervisor", "url": "#/take5-list/attention"})

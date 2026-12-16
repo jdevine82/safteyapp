@@ -12,6 +12,7 @@ from sqlalchemy.orm import Session as DbSession
 
 from ..models import (Control, Job, JobAllocation, Swms, SwmsControl, SwmsEvidence, SwmsGuestLink, SwmsHazard,
                       SwmsJob, SwmsSignOn, SwmsStep, SwmsVersion, TaskType, TaskTypeHazard, User)
+from . import roof as R
 from .risk import band, band_index, justified_after, score
 from .settings_store import get_setting, next_counter
 
@@ -152,6 +153,7 @@ def problems(db: DbSession, v: SwmsVersion) -> list[str]:
                 p.append(f"Required by the rules: tick the control \"{c['text']}\" for {item['name']}.")
     if not v.consulted:
         p.append("Record who was consulted when preparing this SWMS.")
+    p += R.problems(db, v)
     return p
 
 
@@ -193,9 +195,20 @@ def copy_steps(src: SwmsVersion, dst: SwmsVersion, keep_keys: bool, reviewed: bo
 
 
 def copy_header(src: SwmsVersion, dst: SwmsVersion) -> None:
-    for k in ("site", "principal_contractor", "job_task", "checklists", "high_risk_categories", "site_factors"):
+    for k in ("site", "principal_contractor", "job_task", "checklists", "high_risk_categories", "site_factors", "roof"):
         setattr(dst, k, json.loads(json.dumps(getattr(src, k))) if isinstance(getattr(src, k), (dict, list))
                 else getattr(src, k))
+    if dst.roof:
+        dst.roof = {k: v for k, v in dst.roof.items() if k != "review"}  # the approver reviews each version
+
+
+def copy_roof_for_new_site(v: SwmsVersion) -> None:
+    """Copying a SWMS to another job: keep the approach (fall control, rescue method), drop what is
+    specific to that roof (photos, plan, anchors, surface checks, roof details)."""
+    r = dict(v.roof or {})
+    for k in ("photos", "plan", "anchors", "surface", "details", "review"):
+        r.pop(k, None)
+    v.roof = r
 
 
 def prefill_from_task(db: DbSession, v: SwmsVersion, task: TaskType) -> None:
@@ -311,7 +324,16 @@ def evidence_status(db: DbSession, job: Job, v: SwmsVersion) -> list[dict]:
                             "timing": c.photo_timing, "photos": [e.file_id for e in ev if e.file_id],
                             "override": next((e.override_reason for e in ev if e.override_reason), None),
                             "done": bool(ev)})
+    for item in R.evidence_items(v):  # roof anchor photos, due before roof work starts
+        ev = have.get(item["control_key"], [])
+        out.append({**item, "photos": [e.file_id for e in ev if e.file_id],
+                    "override": next((e.override_reason for e in ev if e.override_reason), None), "done": bool(ev)})
     return out
+
+
+def evidence_keys(v: SwmsVersion) -> set[str]:
+    keys = {c.key for s in v.steps for h in s.hazards for c in h.controls if c.photo_required}
+    return keys | {i["control_key"] for i in R.evidence_items(v)}
 
 
 def job_swms_status(db: DbSession, job: Job, user: User | None = None) -> dict:
@@ -346,13 +368,17 @@ def job_swms_status(db: DbSession, job: Job, user: User | None = None) -> dict:
                                      SwmsSignOn.user_id == (user.id if user else -1),
                                      SwmsSignOn.version_id != cur.id)).first()
             d["resign"] = bool(prev) and not d["i_signed"]
+            d["roof"] = R.job_section(db, cur, crew_ids, signed)
+            if user and d["roof"]:
+                d["roof"]["i_have_cert"] = R.has_heights_cert(db, user.id)
             if user and user.role in ("supervisor", "admin"):
                 from ..routers.competency import missing_for
                 sog_ids = {x["id"] for x in control_sogs(db, version_control_ids(cur)).values()}
                 d["competency_warnings"] = missing_for(db, crew_ids, sog_ids)
         items.append(d)
     approved = [i for i in items if i["approved"]]
-    ready = bool(approved) and all(i["all_signed"] and not i["blocked_by_photos"] for i in approved)
+    ready = bool(approved) and all(i["all_signed"] and not i["blocked_by_photos"]
+                                   and not (i.get("roof") or {}).get("blockers") for i in approved)
     return {"items": items, "has_swms": bool(approved), "ready": ready}
 
 

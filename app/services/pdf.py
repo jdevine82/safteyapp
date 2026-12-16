@@ -304,6 +304,9 @@ def swms_pdf(sw, v, ctx) -> bytes:
                            ("LEFTPADDING", (0, 0), (-1, -1), 3), ("RIGHTPADDING", (0, 0), (-1, -1), 3)]))
     story.append(t)
 
+    if ctx.get("roof"):
+        story += roof_story(ctx["roof"], ctx.get("evidence") or {})
+
     # matrix legend
     story.append(Paragraph("Risk matrix", H2))
     b = m["bands"]
@@ -343,6 +346,9 @@ def swms_pdf(sw, v, ctx) -> bytes:
             extra += f"<br/>Licence {esc(so.licence_number)}"
         if so.licence_warnings:
             extra += "<br/><font color='#B3261E'>" + esc("; ".join(so.licence_warnings)) + "</font>"
+        if so.cert_file_id:
+            extra += ("<br/>Working at heights certificate " +
+                      (f"checked {fmt_dt(so.cert_checked_at)}" if so.cert_checked_at else "<font color='#B3261E'>not checked yet</font>"))
         sig_rows.append([Paragraph(f"{who}<br/>{fmt_dt(so.signed_at)}{extra}", BODY), _img(f, 60 * mm, 18 * mm)])
     if sig_rows:
         st = Table(sig_rows, colWidths=[100 * mm, 80 * mm])
@@ -361,6 +367,85 @@ def swms_pdf(sw, v, ctx) -> bytes:
     doc.build(story, onFirstPage=_header(lh, path_for(logo) if logo else None),
               onLaterPages=_header(lh, path_for(logo) if logo else None))
     return buf.getvalue()
+
+
+def roof_story(ctx: dict, evidence: dict) -> list:
+    """Working at heights section of the SWMS PDF: roof details, plan, fall controls, anchors, rescue plan."""
+    r, lab = ctx["r"], ctx["labels"]
+    d, f, rs = r["details"], r["fall"], r["rescue"]
+    out = [Paragraph("Working at heights", H2)]
+    rows = [("Building", lab["building"].get(d["building"] or "", "-")),
+            ("Roof material", lab["material"].get(d["material"] or "", "-")),
+            ("Pitch", lab["pitch"].get(d["pitch"] or "", "-")),
+            ("Edge height", f"{d['edge_height_m']:g} m" if d["edge_height_m"] is not None else "-"),
+            ("Skylights or clear sheets", lab["skylights"].get(d["skylights"] or "", "-")),
+            ("Existing anchors or rails", lab["existing"].get(d["existing"] or "", "-"))]
+    if r["asbestos_check"]:
+        rows.append(("Asbestos check", lab["asbestos"].get(d["asbestos"] or "", "Not answered")
+                     + (f". {d['asbestos_note']}" if d["asbestos_note"] else "")))
+    if d["notes"]:
+        rows.append(("Notes", d["notes"]))
+    out.append(_kv_table(rows))
+    photos = ctx["ground"] + ctx["access"]
+    if photos:
+        out.append(Paragraph("Roof from the ground and the access point", SMALL))
+        out.append(_photo_grid(photos))
+    if ctx.get("plan_img"):
+        img = Image(io.BytesIO(ctx["plan_img"]))
+        ratio = min(180 * mm / img.imageWidth, 120 * mm / img.imageHeight)
+        img.drawWidth, img.drawHeight = img.imageWidth * ratio, img.imageHeight * ratio
+        out.append(KeepTogether([Paragraph(f"Roof plan ({esc(lab['plan_sources'].get(r['plan']['source'] or '', 'plan'))})", BODY), img]))
+        out.append(Paragraph("Key: A access point, N anchor point (numbered), S skylight or clear sheet, X no-go zone, "
+                             "R rescue point. Blue line: rope line. Orange line: ridge line to the far-side anchor.", SMALL))
+    frows = [("Fall prevention", lab["fall"].get(f["level"] or "", "Not chosen"))]
+    if f["level"] and f["level"] != "guardrail":
+        frows.append(("Why not edge protection or scaffold", lab["lower_reasons"].get(f["lower_reason"] or "", "-")
+                      + (f". {f['lower_note']}" if f["lower_note"] else "")))
+    if f["level"] == "arrest":
+        frows.append(("Why restraint isn't practical", f["arrest_reason"] or "-"))
+    if r.get("review"):
+        frows.append(("Roof plan reviewed by", f"{r['review']['by']} (approver)"))
+    out.append(_kv_table(frows))
+    if r["harness"]:
+        ad = [[Paragraph(f"<b>{x}</b>", SMALL) for x in ("#", "Anchor", "Rating", "Proof", "Photo")]]
+        for i, a in enumerate(r["anchors"], 1):
+            proof = []
+            for k, label in (("tag", "Tag"), ("inspected_on", "Inspected"), ("make_model", "Make/model"),
+                             ("installer", "Installed by"), ("structure", "Structure"), ("checked_by", "Checked by"),
+                             ("far_anchor", "Far side"), ("other_desc", "Description")):
+                if a.get(k):
+                    proof.append(f"{label}: {esc(a[k])}")
+            if a.get("other_approval"):
+                oa = a["other_approval"]
+                proof.append(f"Approved by {esc(oa['by'])}, competent person {esc(oa['competent_person'])}: {esc(oa['reason'])}")
+            ad.append([Paragraph(str(i), SMALL),
+                       Paragraph(f"{esc(lab['anchor_types'].get(a['type'] or '', '-'))}<br/>{esc(a['where'])}", SMALL),
+                       Paragraph(f"{a['rating_kn'] or 0:g} kN, {a['persons']} person{'s' if a['persons'] != 1 else ''}", SMALL),
+                       Paragraph("<br/>".join(proof) or "-", SMALL),
+                       Paragraph(esc(evidence.get(ctx["evidence_key"](a["key"]), "Due before roof work starts")), SMALL)])
+        at = Table(ad, colWidths=[8 * mm, 45 * mm, 25 * mm, 72 * mm, 30 * mm], repeatRows=1)
+        at.setStyle(TableStyle([("BACKGROUND", (0, 0), (-1, 0), LIGHT), ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                                ("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#C9D2E8"))]))
+        out.append(Paragraph("Anchors", BODY))
+        out.append(at)
+        fa = r["first_anchor"]
+        gear = ", ".join(f"{g['name']}" + (f" ({g['asset_tag']})" if g.get("asset_tag") else "") for g in r["gear_detail"])
+        out.append(_kv_table([("First anchor installed by", fa["method"] or "-"),
+                              ("Installer protected by", fa["protection"] or "-"),
+                              ("Harnesses and lanyards", gear or "-")]))
+    out.append(Paragraph("Roof surface check", BODY))
+    out.append(_kv_table([(label, {"yes": "Yes", "na": "N/A"}.get(r["surface"].get(k) or "", "Not answered"))
+                          for k, label in lab["surface"].items()]))
+    if r["harness"]:
+        out.append(Paragraph("Rescue plan", H2))
+        out.append(_kv_table([("How we reach and bring down a fallen worker", rs["method"] or "-"),
+                              ("Rescuer", rs["rescuer"] or "-"),
+                              ("Rescue kit is", rs["kit_location"] or "-"),
+                              ("Target time", f"{rs['target_minutes']} minutes" if rs["target_minutes"] else "-"),
+                              ("Call 000", rs["call_000"]),
+                              ("Suspension trauma", rs["suspension"]),
+                              ("Rules", "Nobody works alone in a harness. The check-in timer runs while anyone is on the roof.")]))
+    return out
 
 
 # ---------------------------------------------------------------- phase 2d: forms, job pack, dashboard
