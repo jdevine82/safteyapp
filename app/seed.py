@@ -1,0 +1,30 @@
+"""Load the starter library. Safe to run more than once."""
+from sqlalchemy import select
+from sqlalchemy.orm import Session as DbSession
+
+from .models import Control, Hazard, TaskType, TaskTypeHazard
+from .seed_data import H, TASK_TYPES
+
+
+def seed_library(db: DbSession) -> None:
+    hazards: dict[str, Hazard] = {}
+    for key, (name, cat, hint, controls) in H.items():
+        h = db.scalar(select(Hazard).where(Hazard.name == name))
+        if not h:
+            h = Hazard(name=name, category=cat, hint=hint, status="approved")
+            db.add(h)
+            db.flush()
+            for i, (text, level, flags) in enumerate(controls):
+                db.add(Control(hazard_id=h.id, text=text, level=level, required="req" in flags,
+                               photo_required="photo" in flags, sort=i, status="approved"))
+        hazards[key] = h
+    for name, (keywords, high, roof, links) in TASK_TYPES.items():
+        t = db.scalar(select(TaskType).where(TaskType.name == name))
+        if not t:
+            t = TaskType(name=name, keywords=keywords, high_risk=high, needs_roof_screens=roof)
+            db.add(t)
+            db.flush()
+            for hkey, reason in links:
+                db.add(TaskTypeHazard(task_type_id=t.id, hazard_id=hazards[hkey].id,
+                                      required=reason is not None, required_reason=reason))
+    db.commit()

@@ -1,0 +1,450 @@
+"""Database tables for phase 1."""
+from __future__ import annotations
+
+import uuid
+from datetime import date, datetime, timezone
+
+from sqlalchemy import (JSON, Boolean, Date, DateTime, Float, ForeignKey, Integer, String, Text,
+                        UniqueConstraint)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+
+from .db import Base
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def new_uuid() -> str:
+    return str(uuid.uuid4())
+
+
+TS = DateTime(timezone=True)
+
+ROLES = ("worker", "supervisor", "admin")
+CONTROL_LEVELS = ("eliminate", "substitute", "isolate", "engineer", "administrative", "ppe")
+
+
+# ---------------------------------------------------------------- people and login
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    email: Mapped[str] = mapped_column(String(255), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    phone: Mapped[str | None] = mapped_column(String(40))
+    role: Mapped[str] = mapped_column(String(20), default="worker")
+    is_apprentice: Mapped[bool] = mapped_column(Boolean, default=False)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+    password_hash: Mapped[str | None] = mapped_column(String(255))
+    must_set_password: Mapped[bool] = mapped_column(Boolean, default=True)
+    totp_secret_enc: Mapped[str | None] = mapped_column(Text)
+    totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    can_approve_swms: Mapped[bool] = mapped_column(Boolean, default=False)
+    can_approve_sogs: Mapped[bool] = mapped_column(Boolean, default=False)
+    can_approve_forms: Mapped[bool] = mapped_column(Boolean, default=False)
+    sm8_staff_uuid: Mapped[str | None] = mapped_column(String(64), index=True)
+    failed_logins: Mapped[int] = mapped_column(Integer, default=0)
+    locked_until: Mapped[datetime | None] = mapped_column(TS)
+    prefs: Mapped[dict] = mapped_column(JSON, default=dict)
+    created_at: Mapped[datetime] = mapped_column(TS, default=now)
+
+    @property
+    def needs_mfa(self) -> bool:
+        return self.role in ("supervisor", "admin")
+
+
+class Session(Base):
+    __tablename__ = "sessions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    csrf: Mapped[str] = mapped_column(String(64))
+    mfa_ok: Mapped[bool] = mapped_column(Boolean, default=False)
+    admin_active_at: Mapped[datetime | None] = mapped_column(TS)  # admin pages re-lock when idle
+    created_at: Mapped[datetime] = mapped_column(TS, default=now)
+    last_seen: Mapped[datetime] = mapped_column(TS, default=now)
+    expires_at: Mapped[datetime] = mapped_column(TS)
+    user_agent: Mapped[str | None] = mapped_column(String(300))
+    revoked: Mapped[bool] = mapped_column(Boolean, default=False)
+    user: Mapped[User] = relationship()
+
+
+class LoginToken(Base):
+    """One-time tokens for setting or resetting a password."""
+    __tablename__ = "login_tokens"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"))
+    purpose: Mapped[str] = mapped_column(String(20))  # set_password | reset_password
+    expires_at: Mapped[datetime] = mapped_column(TS)
+    used_at: Mapped[datetime | None] = mapped_column(TS)
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_log"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    at: Mapped[datetime] = mapped_column(TS, default=now, index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    action: Mapped[str] = mapped_column(String(80), index=True)
+    entity: Mapped[str | None] = mapped_column(String(60))
+    entity_id: Mapped[str | None] = mapped_column(String(64))
+    detail: Mapped[dict] = mapped_column(JSON, default=dict)
+    ip: Mapped[str | None] = mapped_column(String(64))
+
+
+class PushSubscription(Base):
+    __tablename__ = "push_subscriptions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    endpoint: Mapped[str] = mapped_column(Text, unique=True)
+    p256dh: Mapped[str] = mapped_column(String(200))
+    auth: Mapped[str] = mapped_column(String(100))
+    created_at: Mapped[datetime] = mapped_column(TS, default=now)
+
+
+class Notification(Base):
+    """In-app notification list; push and email are best-effort copies of these."""
+    __tablename__ = "notifications"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    title: Mapped[str] = mapped_column(String(200))
+    body: Mapped[str] = mapped_column(Text, default="")
+    url: Mapped[str | None] = mapped_column(String(300))
+    urgent: Mapped[bool] = mapped_column(Boolean, default=False)
+    created_at: Mapped[datetime] = mapped_column(TS, default=now)
+    read_at: Mapped[datetime | None] = mapped_column(TS)
+
+
+# ---------------------------------------------------------------- settings
+class Setting(Base):
+    """Company settings as key -> JSON value (letterhead, risk bands, limits...)."""
+    __tablename__ = "settings"
+    key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    value: Mapped[dict | list | str | int | float | bool | None] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(TS, default=now, onupdate=now)
+
+
+class Secret(Base):
+    """Encrypted secrets such as the ServiceM8 API key. Never sent to a phone."""
+    __tablename__ = "secrets"
+    name: Mapped[str] = mapped_column(String(60), primary_key=True)
+    value_enc: Mapped[str] = mapped_column(Text)
+    last4: Mapped[str] = mapped_column(String(8))
+    updated_at: Mapped[datetime] = mapped_column(TS, default=now, onupdate=now)
+    last_tested_at: Mapped[datetime | None] = mapped_column(TS)
+    last_test_ok: Mapped[bool | None] = mapped_column(Boolean)
+
+
+class StoredFile(Base):
+    __tablename__ = "files"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)
+    kind: Mapped[str] = mapped_column(String(30))  # photo | signature | pdf | logo | evidence
+    rel_path: Mapped[str] = mapped_column(String(300))
+    mime: Mapped[str] = mapped_column(String(80))
+    size: Mapped[int] = mapped_column(Integer)
+    sha256: Mapped[str] = mapped_column(String(64))
+    uploaded_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    taken_at: Mapped[datetime | None] = mapped_column(TS)
+    lat: Mapped[float | None] = mapped_column(Float)
+    lng: Mapped[float | None] = mapped_column(Float)
+    created_at: Mapped[datetime] = mapped_column(TS, default=now)
+
+
+# ---------------------------------------------------------------- jobs (cached from ServiceM8)
+class Client(Base):
+    __tablename__ = "clients"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sm8_uuid: Mapped[str | None] = mapped_column(String(64), unique=True)
+    name: Mapped[str] = mapped_column(String(200))
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class Job(Base):
+    __tablename__ = "jobs"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    sm8_uuid: Mapped[str | None] = mapped_column(String(64), unique=True)
+    job_number: Mapped[str | None] = mapped_column(String(40))
+    client_id: Mapped[int | None] = mapped_column(ForeignKey("clients.id"))
+    title: Mapped[str] = mapped_column(String(200), default="")
+    address: Mapped[str] = mapped_column(String(300), default="")
+    description: Mapped[str] = mapped_column(Text, default="")
+    status: Mapped[str] = mapped_column(String(40), default="Work Order")
+    scheduled_start: Mapped[datetime | None] = mapped_column(TS, index=True)
+    task_type_id: Mapped[int | None] = mapped_column(ForeignKey("task_types.id"))
+    nearest_hospital: Mapped[str | None] = mapped_column(String(200))
+    emergency_contact: Mapped[str | None] = mapped_column(String(200))
+    stop_work: Mapped[bool] = mapped_column(Boolean, default=False)
+    stop_work_reason: Mapped[str | None] = mapped_column(Text)
+    synced_at: Mapped[datetime | None] = mapped_column(TS)
+    client: Mapped[Client | None] = relationship()
+    task_type: Mapped["TaskType | None"] = relationship()
+    allocations: Mapped[list["JobAllocation"]] = relationship(cascade="all, delete-orphan")
+
+
+class JobAllocation(Base):
+    __tablename__ = "job_allocations"
+    __table_args__ = (UniqueConstraint("job_id", "user_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
+    sm8_uuid: Mapped[str | None] = mapped_column(String(64))
+
+
+class Sm8Outbox(Base):
+    """Records waiting to be pushed to ServiceM8 (PDF attachments and notes), with retry."""
+    __tablename__ = "sm8_outbox"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id"))
+    kind: Mapped[str] = mapped_column(String(20))  # attachment | note
+    file_id: Mapped[str | None] = mapped_column(ForeignKey("files.id"))
+    file_name: Mapped[str | None] = mapped_column(String(200))
+    note: Mapped[str | None] = mapped_column(Text)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    last_error: Mapped[str | None] = mapped_column(Text)
+    done_at: Mapped[datetime | None] = mapped_column(TS)
+    created_at: Mapped[datetime] = mapped_column(TS, default=now)
+
+
+# ---------------------------------------------------------------- library
+class TaskType(Base):
+    __tablename__ = "task_types"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), unique=True)
+    keywords: Mapped[list] = mapped_column(JSON, default=list)
+    high_risk: Mapped[bool] = mapped_column(Boolean, default=False)
+    needs_roof_screens: Mapped[bool] = mapped_column(Boolean, default=False)
+    active: Mapped[bool] = mapped_column(Boolean, default=True)
+
+
+class Hazard(Base):
+    __tablename__ = "hazards"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    category: Mapped[str] = mapped_column(String(60), default="other")
+    hint: Mapped[str | None] = mapped_column(String(300))
+    status: Mapped[str] = mapped_column(String(20), default="approved")  # approved | unchecked | rejected
+    added_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    controls: Mapped[list["Control"]] = relationship(back_populates="hazard", order_by="Control.sort")
+
+
+class TaskTypeHazard(Base):
+    __tablename__ = "task_type_hazards"
+    __table_args__ = (UniqueConstraint("task_type_id", "hazard_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_type_id: Mapped[int] = mapped_column(ForeignKey("task_types.id", ondelete="CASCADE"))
+    hazard_id: Mapped[int] = mapped_column(ForeignKey("hazards.id", ondelete="CASCADE"))
+    required: Mapped[bool] = mapped_column(Boolean, default=False)
+    required_reason: Mapped[str | None] = mapped_column(String(200))
+
+
+class Control(Base):
+    __tablename__ = "controls"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    hazard_id: Mapped[int] = mapped_column(ForeignKey("hazards.id", ondelete="CASCADE"), index=True)
+    text: Mapped[str] = mapped_column(String(300))
+    level: Mapped[str] = mapped_column(String(20), default="administrative")
+    required: Mapped[bool] = mapped_column(Boolean, default=False)
+    photo_required: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(20), default="approved")
+    added_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    sort: Mapped[int] = mapped_column(Integer, default=0)
+    hazard: Mapped[Hazard] = relationship(back_populates="controls")
+
+
+class SuggestionRecord(Base):
+    """What was suggested and whether it was accepted; feeds ranking in phase 3."""
+    __tablename__ = "suggestion_records"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    at: Mapped[datetime] = mapped_column(TS, default=now)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    context: Mapped[str] = mapped_column(String(30))  # take5 | assistant
+    context_id: Mapped[str | None] = mapped_column(String(64))
+    item_type: Mapped[str] = mapped_column(String(20))  # hazard | control | task_type | form
+    item_id: Mapped[int | None] = mapped_column(Integer)
+    source: Mapped[str] = mapped_column(String(20))  # rule | library | past_job | ai | user
+    outcome: Mapped[str] = mapped_column(String(20))  # accepted | rejected | edited | added
+
+
+class AiCall(Base):
+    """Counts every Claude API call (phase 3 uses it; the usage page reads it now)."""
+    __tablename__ = "ai_calls"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    at: Mapped[datetime] = mapped_column(TS, default=now, index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    model: Mapped[str] = mapped_column(String(60))
+    input_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    output_tokens: Mapped[int] = mapped_column(Integer, default=0)
+    ok: Mapped[bool] = mapped_column(Boolean, default=True)
+    cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+
+
+# ---------------------------------------------------------------- Take 5
+class Take5(Base):
+    __tablename__ = "take5s"
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=new_uuid)  # made on the phone
+    number: Mapped[int | None] = mapped_column(Integer, unique=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id"), index=True)
+    location_text: Mapped[str | None] = mapped_column(String(300))
+    task_type_id: Mapped[int | None] = mapped_column(ForeignKey("task_types.id"))
+    task_text: Mapped[str | None] = mapped_column(Text)
+    started_at: Mapped[datetime | None] = mapped_column(TS)
+    signed_at: Mapped[datetime | None] = mapped_column(TS)  # phone clock
+    received_at: Mapped[datetime] = mapped_column(TS, default=now)  # server clock
+    lat: Mapped[float | None] = mapped_column(Float)
+    lng: Mapped[float | None] = mapped_column(Float)
+    gps_accuracy_m: Mapped[float | None] = mapped_column(Float)
+    what_is_different: Mapped[str | None] = mapped_column(Text)
+    swms_or_permit_applies: Mapped[str | None] = mapped_column(String(20))  # no | yes | unsure
+    decision: Mapped[str] = mapped_column(String(20))  # proceed | stop
+    residual_risk: Mapped[str] = mapped_column(String(10))  # low | medium | high
+    # submitted | awaiting_supervisor | part_complete | closed
+    status: Mapped[str] = mapped_column(String(30), default="submitted")
+    supervisor_ack_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    supervisor_ack_at: Mapped[datetime | None] = mapped_column(TS)
+    supervisor_ack_note: Mapped[str | None] = mapped_column(Text)
+    needs_cosign: Mapped[bool] = mapped_column(Boolean, default=False)
+    cosigned_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    cosigned_at: Mapped[datetime | None] = mapped_column(TS)
+    completed_offline: Mapped[bool] = mapped_column(Boolean, default=False)
+    duration_seconds: Mapped[int | None] = mapped_column(Integer)
+    flagged_copy: Mapped[bool] = mapped_column(Boolean, default=False)
+    letterhead: Mapped[dict] = mapped_column(JSON, default=dict)  # snapshot at submit
+    pdf_file_id: Mapped[str | None] = mapped_column(ForeignKey("files.id"))
+    user: Mapped[User] = relationship(foreign_keys=[user_id])
+    job: Mapped[Job | None] = relationship()
+    task_type: Mapped[TaskType | None] = relationship()
+    hazards: Mapped[list["Take5Hazard"]] = relationship(cascade="all, delete-orphan", order_by="Take5Hazard.sort")
+    photos: Mapped[list["Take5Photo"]] = relationship(cascade="all, delete-orphan")
+
+
+class Take5Hazard(Base):
+    __tablename__ = "take5_hazards"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    take5_id: Mapped[str] = mapped_column(ForeignKey("take5s.id", ondelete="CASCADE"), index=True)
+    hazard_id: Mapped[int | None] = mapped_column(ForeignKey("hazards.id"))
+    name: Mapped[str] = mapped_column(String(200))
+    custom: Mapped[bool] = mapped_column(Boolean, default=False)
+    residual_risk: Mapped[str] = mapped_column(String(10), default="low")
+    sort: Mapped[int] = mapped_column(Integer, default=0)
+    controls: Mapped[list["Take5Control"]] = relationship(cascade="all, delete-orphan", order_by="Take5Control.sort")
+
+
+class Take5Control(Base):
+    __tablename__ = "take5_controls"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    take5_hazard_id: Mapped[int] = mapped_column(ForeignKey("take5_hazards.id", ondelete="CASCADE"), index=True)
+    control_id: Mapped[int | None] = mapped_column(ForeignKey("controls.id"))
+    text: Mapped[str] = mapped_column(String(300))  # wording as signed
+    level: Mapped[str] = mapped_column(String(20), default="administrative")
+    custom: Mapped[bool] = mapped_column(Boolean, default=False)
+    photo_required: Mapped[bool] = mapped_column(Boolean, default=False)
+    photo_later: Mapped[bool] = mapped_column(Boolean, default=False)
+    sort: Mapped[int] = mapped_column(Integer, default=0)
+
+
+class Take5Photo(Base):
+    __tablename__ = "take5_photos"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    take5_id: Mapped[str] = mapped_column(ForeignKey("take5s.id", ondelete="CASCADE"), index=True)
+    file_id: Mapped[str] = mapped_column(ForeignKey("files.id"))
+    take5_control_id: Mapped[int | None] = mapped_column(ForeignKey("take5_controls.id"))
+    kind: Mapped[str] = mapped_column(String(20), default="area")  # area | control
+
+
+class Signature(Base):
+    __tablename__ = "signatures"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    entity: Mapped[str] = mapped_column(String(30), index=True)  # take5 | incident ...
+    entity_id: Mapped[str] = mapped_column(String(64), index=True)
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    name: Mapped[str] = mapped_column(String(120))
+    note: Mapped[str | None] = mapped_column(String(120))  # e.g. "apprentice", "supervisor co-sign"
+    signed_at: Mapped[datetime] = mapped_column(TS)
+    lat: Mapped[float | None] = mapped_column(Float)
+    lng: Mapped[float | None] = mapped_column(Float)
+    file_id: Mapped[str] = mapped_column(ForeignKey("files.id"))
+
+
+# ---------------------------------------------------------------- incidents and actions
+class Incident(Base):
+    __tablename__ = "incidents"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    kind: Mapped[str] = mapped_column(String(20))  # near_miss | injury | damage | hazard
+    quick_form: Mapped[bool] = mapped_column(Boolean, default=False)
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id"), index=True)
+    reporter_id: Mapped[int] = mapped_column(ForeignKey("users.id"))
+    occurred_at: Mapped[datetime] = mapped_column(TS)
+    description: Mapped[str] = mapped_column(Text)
+    people_involved: Mapped[str | None] = mapped_column(Text)
+    notifiable: Mapped[str] = mapped_column(String(10), default="no")  # yes | unsure | no
+    stop_work: Mapped[bool] = mapped_column(Boolean, default=False)
+    status: Mapped[str] = mapped_column(String(20), default="open")  # open | investigating | closed
+    lat: Mapped[float | None] = mapped_column(Float)
+    lng: Mapped[float | None] = mapped_column(Float)
+    safework_called_by: Mapped[str | None] = mapped_column(String(120))
+    safework_called_at: Mapped[datetime | None] = mapped_column(TS)
+    safework_reference: Mapped[str | None] = mapped_column(String(120))
+    insurer_due_at: Mapped[datetime | None] = mapped_column(TS)
+    insurer_notified_at: Mapped[datetime | None] = mapped_column(TS)
+    in_injury_register: Mapped[bool] = mapped_column(Boolean, default=False)
+    cause: Mapped[str | None] = mapped_column(Text)
+    witnesses: Mapped[str | None] = mapped_column(Text)
+    what_changed: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(TS, default=now)
+    retain_until: Mapped[date | None] = mapped_column(Date)
+    reporter: Mapped[User] = relationship()
+    job: Mapped[Job | None] = relationship()
+    photos: Mapped[list["IncidentPhoto"]] = relationship(cascade="all, delete-orphan")
+
+
+class IncidentPhoto(Base):
+    __tablename__ = "incident_photos"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    incident_id: Mapped[int] = mapped_column(ForeignKey("incidents.id", ondelete="CASCADE"))
+    file_id: Mapped[str] = mapped_column(ForeignKey("files.id"))
+
+
+class CorrectiveAction(Base):
+    __tablename__ = "corrective_actions"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(String(300))
+    detail: Mapped[str | None] = mapped_column(Text)
+    owner_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    due_date: Mapped[date | None] = mapped_column(Date)
+    status: Mapped[str] = mapped_column(String(20), default="open")  # open | done
+    source_type: Mapped[str | None] = mapped_column(String(30))  # incident | take5 | manual
+    source_id: Mapped[str | None] = mapped_column(String(64))
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id"))
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = mapped_column(TS, default=now)
+    done_at: Mapped[datetime | None] = mapped_column(TS)
+    done_note: Mapped[str | None] = mapped_column(Text)
+    escalated_at: Mapped[datetime | None] = mapped_column(TS)
+    owner: Mapped[User | None] = relationship(foreign_keys=[owner_id])
+
+
+# ---------------------------------------------------------------- lone work
+class CheckIn(Base):
+    """A lone-worker check-in timer. Due times live here so they survive restarts."""
+    __tablename__ = "checkins"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    job_id: Mapped[int | None] = mapped_column(ForeignKey("jobs.id"))
+    interval_minutes: Mapped[int] = mapped_column(Integer, default=60)
+    started_at: Mapped[datetime] = mapped_column(TS, default=now)
+    next_due_at: Mapped[datetime] = mapped_column(TS, index=True)
+    last_checkin_at: Mapped[datetime | None] = mapped_column(TS)
+    last_lat: Mapped[float | None] = mapped_column(Float)
+    last_lng: Mapped[float | None] = mapped_column(Float)
+    ended_at: Mapped[datetime | None] = mapped_column(TS)
+    reminder_sent_for: Mapped[datetime | None] = mapped_column(TS)
+    # none | alerting | acknowledged
+    alert_state: Mapped[str] = mapped_column(String(20), default="none")
+    alert_started_at: Mapped[datetime | None] = mapped_column(TS)
+    alert_layer: Mapped[int] = mapped_column(Integer, default=0)  # 1 push, 2 sms, 3 call
+    alert_layer_at: Mapped[datetime | None] = mapped_column(TS)
+    acknowledged_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    acknowledged_at: Mapped[datetime | None] = mapped_column(TS)
+    user: Mapped[User] = relationship(foreign_keys=[user_id])
+    job: Mapped[Job | None] = relationship()
