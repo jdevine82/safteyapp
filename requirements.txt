@@ -12,3 +12,4 @@ python-multipart>=0.0.9
 pillow>=10.4
 pywebpush>=2.0
 qrcode>=7.4
+pypdf>=5.0

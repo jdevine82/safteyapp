@@ -125,6 +125,9 @@ DEFAULTS: dict = {
     "competency_pass_mark": 100,
     "competency_statement": "I understand the hazards and how to use this safely.",
     "competency_reminder_days": [30],
+    # form builder and permits
+    "author_cannot_approve_forms": False,
+    "permit_issuer_not_requester": True,
     "ai_daily_limit": 100,
     "ai_monthly_limit_usd": 30,
     "checkin": {

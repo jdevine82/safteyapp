@@ -81,6 +81,29 @@ def home(user: User = Depends(current_user), db: DbSession = Depends(get_db)):
                                                                                 CompetencySignoff.user_id != user.id))
         if n:
             attention.append({"kind": "amber", "text": f"{n} competency practical check{'s' if n > 1 else ''} to do", "url": "#/competency/to-do"})
+    # forms, pre-starts and permits
+    from .forms import scheduled_due
+    from ..models import FormSubmission, FormTemplate, FormVersion
+    from ..services.forms import permit_state
+    for f in scheduled_due(db, user):
+        attention.append({"kind": "amber", "text": f"{'Daily' if f['schedule'] == 'daily' else 'Weekly'} check due: {f['name']}",
+                          "url": f"#/fill/{f['template_id']}"})
+    permit_q = (select(FormSubmission).join(FormTemplate, FormTemplate.id == FormSubmission.template_id)
+                .where(FormTemplate.kind == "permit", FormSubmission.status.in_(["requested", "issued"])))
+    for p in db.scalars(permit_q.where(FormSubmission.user_id == user.id)):
+        st = permit_state(p)
+        if st == "active":
+            attention.append({"kind": "blue", "text": f"Permit active: {p.template.name}. Close it when done.", "url": f"#/form/{p.id}"})
+        elif st == "expired":
+            attention.append({"kind": "red", "text": f"Permit expired: {p.template.name}. Stop and close it or get a new one.", "url": f"#/form/{p.id}"})
+    if is_super(user):
+        req = [p for p in db.scalars(permit_q) if p.status == "requested" and p.user_id != user.id]
+        if req:
+            attention.append({"kind": "red", "text": f"{len(req)} permit{'s' if len(req) > 1 else ''} waiting to be issued", "url": "#/permits"})
+    if user.can_approve_forms:
+        n = db.scalar(select(func.count()).select_from(FormVersion).where(FormVersion.status == "submitted"))
+        if n:
+            attention.append({"kind": "amber", "text": f"{n} form{'s' if n > 1 else ''} waiting for your approval", "url": "#/form-builder?status=draft"})
     if user.can_approve_swms:
         to_approve = db.scalars(select(SwmsVersion).where(SwmsVersion.status == "submitted")).all()
         mine_ok = [v for v in to_approve if not (get_setting(db, "author_cannot_approve_swms") and v.author_id == user.id)]

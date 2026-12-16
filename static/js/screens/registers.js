@@ -37,6 +37,7 @@ route("/equipment/(\\d+)", async (id) => {
       <b>Location</b><span>${esc(e.location || "-")}</span><b>Next ${checkName}</b><span>${e.next_due ? fmtDate(e.next_due, false) : "-"}</span>
       <b>Every</b><span>${e.interval_months} months</span>${e.expires_on ? `<b>Service life ends</b><span>${fmtDate(e.expires_on, false)}</span>` : ""}
       ${e.notes ? `<b>Notes</b><span style="white-space:pre-line">${esc(e.notes)}</span>` : ""}</div>
+    ${e.status === "in_service" ? `<a class="btn secondary block" href="#/fill?equipment=${e.id}&kind=${esc(e.kind)}">Pre-start check</a>` : ""}
     ${e.status === "in_service" ? `<details class="card"><summary class="title">Found a fault? Take it out of service</summary>
       <label class="f" for="fault">What is wrong with it?</label><textarea id="fault" style="min-height:64px"></textarea>
       <button class="btn danger block" id="oos" style="margin-top:8px">Take out of service</button></details>` : ""}

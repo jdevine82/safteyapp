@@ -302,3 +302,12 @@ def update_action(action_id: int, body: ActionPatch, request: Request, user: Use
     audit(db, user.id, "action.updated", "action", a.id, request, before=before, after={k: str(v) for k, v in ch.items()})
     db.commit()
     return action_json(a)
+
+
+def render_incident_pdf(db: DbSession, i) -> bytes:
+    """Used by the job pack."""
+    lh = get_setting(db, "letterhead")
+    logo = db.get(StoredFile, lh["logo_file_id"]) if lh.get("logo_file_id") else None
+    actions = db.scalars(select(CorrectiveAction).where(CorrectiveAction.source_type == "incident",
+                                                        CorrectiveAction.source_id == str(i.id))).all()
+    return incident_pdf(i, lh, logo, [db.get(StoredFile, p.file_id) for p in i.photos], actions)
