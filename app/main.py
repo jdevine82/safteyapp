@@ -28,6 +28,7 @@ app = FastAPI(title="Border to Border Safety", lifespan=lifespan, docs_url=None,
 
 for r in (auth, users, admin, library, jobs, take5, incidents, checkins, home, files):
     app.include_router(r.router)
+app.include_router(admin.public)
 
 
 @app.middleware("http")

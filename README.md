@@ -1,0 +1,56 @@
+# Border to Border Safety
+
+Safety management web app for Border to Border (NSW electrical, HVAC and solar): Take 5,
+incidents and near misses, corrective actions, lone-worker check-ins, with ServiceM8 jobs.
+Later phases add SWMS, SOGs, permits, toolbox talks, licences and AI suggestions.
+
+The specification and mockups live in the project's Claude Doc and design canvas.
+
+## Phase 1 (this code)
+
+- Staff-only login (worker, supervisor, admin), authenticator second factor for supervisors and
+  admins, admin-made accounts with one-time set-password links, lockout and rate limits,
+  "sign out everywhere", approval switches, audit log.
+- Company settings: logo and letterhead for PDFs, ServiceM8 API key and Mobile Message SMS
+  login (both stored encrypted), server and usage page.
+- ServiceM8: scheduled jobs, clients and staff allocations every 5 minutes; Take 5 PDFs and a
+  note pushed back to the job.
+- Take 5 in six steps, working offline: job and task, photo, hazards, controls (strongest first,
+  photo evidence now or "later today"), go or stop, finger signatures. Stop or high risk waits for
+  a supervisor; apprentices need a supervisor co-sign. PDF on letterhead.
+- Home screen "What are you about to do?" box using keyword matching (AI comes in phase 3).
+- Job screen with emergency card, Call 000, stop work, and a server-run lone-worker check-in
+  timer that escalates by push and then SMS.
+- Incident, near miss and hazard reports with the SafeWork NSW notifiable prompt, insurer
+  48-hour reminder, investigation, and a corrective actions register.
+
+## Run locally
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -r requirements-dev.txt
+cp .env.example .env   # set DATABASE_URL and SECRET_KEY, DATA_DIR=./data
+set -a; . ./.env; set +a
+.venv/bin/python -m app.cli init-db
+.venv/bin/python -m app.cli create-admin you@example.com "Your Name"
+.venv/bin/uvicorn app.main:app --reload
+```
+
+Tests need a PostgreSQL database (default `b2b_test`; set `DATABASE_URL` to point elsewhere):
+`.venv/bin/pytest -q`
+
+Deploying: see [DEPLOY.md](DEPLOY.md).
+
+## Layout
+
+- `app/` FastAPI server: `models.py` (tables), `routers/` (API), `services/` (ServiceM8, SMS,
+  PDFs, notifications, background loop), `seed_data.py` (starter hazard library, a draft for
+  review).
+- `static/` the phone app (plain JavaScript, no build step): `js/screens/` one file per area,
+  `sw.js` offline cache and push.
+- `migrations/` Alembic database migrations. `deploy/` systemd, Caddy, backup and stats scripts.
+
+## Things still to confirm (from the spec)
+
+Risk bands from the SWMS template, the check-in interval and who is alerted, which controls need
+photos, record retention periods, and the starter hazard library. All are editable settings or
+library entries, not code.

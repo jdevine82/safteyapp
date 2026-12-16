@@ -1,0 +1,22 @@
+[Unit]
+Description=Border to Border Safety app
+After=network.target postgresql.service
+Wants=postgresql.service
+
+[Service]
+User=b2b
+Group=b2b
+WorkingDirectory=/opt/b2b-safety/app
+EnvironmentFile=/opt/b2b-safety/app/.env
+# HOST is 0.0.0.0 on the dev server (open on your network) and 127.0.0.1 behind Caddy on the VPS.
+Environment=HOST=127.0.0.1
+ExecStart=/opt/b2b-safety/app/.venv/bin/uvicorn app.main:app --host ${HOST} --port 8000 --proxy-headers --forwarded-allow-ips=127.0.0.1
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=full
+ReadWritePaths=/var/lib/b2b-safety
+
+[Install]
+WantedBy=multi-user.target

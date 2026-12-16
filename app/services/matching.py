@@ -38,14 +38,15 @@ def match_task_types(db: DbSession, text: str, limit: int = 3) -> list[tuple[Tas
 
 def match_jobs(text: str, jobs: list[Job]) -> list[Job]:
     """Find jobs whose street address, number or title appears in the text."""
-    low = " ".join(words(text))
+    said = set(words(text))
     hits = []
     for j in jobs:
-        addr_words = [w for w in words(j.address) if len(w) > 2 and not w.isdigit()][:2]
-        street = " ".join(addr_words)
-        if street and street in low:
+        street_part = (j.address or "").split(",")[0]
+        names = [w for w in words(street_part) if len(w) > 2 and not w.isdigit()
+                 and w not in {"street", "road", "avenue", "drive", "lane", "place", "court", "highway"}]
+        if names and names[0] in said:
             hits.append(j)
-        elif j.job_number and j.job_number.lower() in low.split():
+        elif j.job_number and j.job_number.lower() in said:
             hits.append(j)
     return hits
 

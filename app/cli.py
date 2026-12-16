@@ -1,6 +1,6 @@
 """Command line helpers.
 
-  python -m app.cli init-db          create tables (first install) and load the starter library
+  python -m app.cli init-db          create or upgrade tables and load the starter library (safe to rerun)
   python -m app.cli create-admin EMAIL "NAME"   make the first admin and print a set-password link
   python -m app.cli vapid-keys       make keys for push notifications
 """
@@ -18,7 +18,14 @@ def main(argv: list[str]) -> int:
         return 1
     cmd = argv[0]
     if cmd == "init-db":
-        Base.metadata.create_all(engine)
+        # create or upgrade tables with Alembic migrations, then load the starter library
+        from alembic import command
+        from alembic.config import Config
+        from pathlib import Path
+        root = Path(__file__).resolve().parent.parent
+        cfg = Config(str(root / "alembic.ini"))
+        cfg.set_main_option("script_location", str(root / "migrations"))
+        command.upgrade(cfg, "head")
         from .seed import seed_library
         with SessionLocal() as db:
             seed_library(db)

@@ -232,7 +232,7 @@ def server(admin: User = Depends(require_admin), db: DbSession = Depends(get_db)
     calls_month = db.scalar(select(func.count()).select_from(AiCall).where(AiCall.at >= month0))
     failed_month = db.scalar(select(func.count()).select_from(AiCall).where(AiCall.at >= month0, AiCall.ok.is_(False)))
     spend = db.scalar(select(func.coalesce(func.sum(AiCall.cost_usd), 0.0)).where(AiCall.at >= month0))
-    return {"status": "ok" if not stats else worst, "stats": stats, "stats_error": stats_error, "checks": checks,
+    return {"status": "unknown" if not stats else worst, "stats": stats, "stats_error": stats_error, "checks": checks,
             "ai": {"calls_today": calls_today, "daily_limit": get_setting(db, "ai_daily_limit"),
                    "calls_month": calls_month, "failed_month": failed_month,
                    "spend_month_usd_estimate": round(float(spend), 2),
@@ -335,3 +335,15 @@ def test_sms(request: Request, admin: User = Depends(require_admin), db: DbSessi
     audit(db, admin.id, "sms.test", None, None, request, ok=r.get("ok"))
     db.commit()
     return r
+
+
+# ---------------------------------------------------------------- public branding (login screen)
+public = APIRouter(tags=["branding"])
+
+
+@public.get("/api/branding")
+def branding(db: DbSession = Depends(get_db)):
+    from ..security import sign_file_link
+    lh = get_setting(db, "letterhead")
+    return {"business_name": lh.get("business_name"), "tagline": lh.get("tagline"),
+            "logo": sign_file_link(lh["logo_file_id"], ttl_seconds=86400) if lh.get("logo_file_id") else None}

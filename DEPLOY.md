@@ -1,0 +1,190 @@
+# Deploy guide
+
+Two parts:
+
+1. **Dev server on your own network** (copy and paste, top to bottom).
+2. **Production VPS** (same steps plus HTTPS, firewall and backups), at the end.
+
+Lines starting with `#` are notes; you don't need to type them. Commands are for **Ubuntu 24.04**
+(Debian 12 works the same). Replace anything in `CAPITALS`.
+
+---
+
+## Part 1: dev server on your network
+
+### 1. Install what the app needs
+
+```bash
+sudo apt update
+sudo apt install -y git python3-venv python3-pip postgresql
+```
+
+### 2. Make a user for the app and a folder for its files
+
+```bash
+sudo useradd --system --create-home --home-dir /opt/b2b-safety --shell /bin/bash b2b
+sudo mkdir -p /var/lib/b2b-safety
+sudo chown b2b:b2b /var/lib/b2b-safety
+```
+
+### 3. Let the server read the private GitHub repo (read-only deploy key)
+
+```bash
+sudo -u b2b mkdir -p -m 700 /opt/b2b-safety/.ssh
+sudo -u b2b ssh-keygen -t ed25519 -N "" -f /opt/b2b-safety/.ssh/id_ed25519 -C "b2b-dev-server"
+sudo cat /opt/b2b-safety/.ssh/id_ed25519.pub
+```
+
+Copy the line it prints (starts with `ssh-ed25519`). On GitHub open
+**jdevine82/safteyapp → Settings → Deploy keys → Add deploy key**, paste it, give it a name
+like "dev server", leave **Allow write access** unticked, and save.
+
+### 4. Download the code
+
+```bash
+sudo -u b2b bash -c 'cd /opt/b2b-safety && ssh-keyscan github.com >> ~/.ssh/known_hosts && git clone git@github.com:jdevine82/safteyapp.git app'
+```
+
+### 5. Install the Python packages
+
+```bash
+sudo -u b2b bash -c 'cd /opt/b2b-safety/app && python3 -m venv .venv && .venv/bin/pip install -r requirements.txt'
+```
+
+### 6. Make the database
+
+Pick a database password and use it in both places below (and in step 7).
+
+```bash
+sudo -u postgres psql -c "CREATE USER b2b WITH PASSWORD 'CHOOSE_A_DB_PASSWORD';"
+sudo -u postgres psql -c "CREATE DATABASE b2b OWNER b2b;"
+```
+
+### 7. Settings file
+
+```bash
+sudo -u b2b cp /opt/b2b-safety/app/.env.example /opt/b2b-safety/app/.env
+python3 -c "import secrets; print(secrets.token_urlsafe(48))"
+sudo -u b2b nano /opt/b2b-safety/app/.env
+```
+
+In the editor set:
+
+- `DATABASE_URL=postgresql+psycopg://b2b:CHOOSE_A_DB_PASSWORD@localhost/b2b`
+- `SECRET_KEY=` the long random line the `python3` command printed. Keep a copy somewhere safe.
+  If it ever changes, the saved ServiceM8 and SMS keys can't be read and must be entered again.
+- `BASE_URL=http://SERVER_IP:8000` (find the IP with `hostname -I`)
+- `COOKIE_SECURE=false` (plain HTTP on your network)
+
+Save with **Ctrl+O, Enter**, exit with **Ctrl+X**.
+
+### 8. Create the tables and the first admin
+
+```bash
+sudo -u b2b bash -c 'cd /opt/b2b-safety/app && set -a && . ./.env && set +a && .venv/bin/python -m app.cli init-db'
+sudo -u b2b bash -c 'cd /opt/b2b-safety/app && set -a && . ./.env && set +a && .venv/bin/python -m app.cli create-admin YOUR_EMAIL "YOUR NAME"'
+```
+
+The second command prints a **set-password link**. Keep it for step 10.
+
+### 9. Run it as a service
+
+```bash
+sudo cp /opt/b2b-safety/app/deploy/b2b-safety.service /etc/systemd/system/
+sudo mkdir -p /etc/systemd/system/b2b-safety.service.d
+printf '[Service]\nEnvironment=HOST=0.0.0.0\n' | sudo tee /etc/systemd/system/b2b-safety.service.d/dev.conf
+sudo systemctl daemon-reload
+sudo systemctl enable --now b2b-safety
+sudo systemctl status b2b-safety --no-pager
+```
+
+It should say **active (running)**. If the server has a firewall on (`sudo ufw status`), open the port:
+
+```bash
+sudo ufw allow 8000/tcp
+```
+
+### 10. First sign-in
+
+1. On a computer on the same network, open the set-password link from step 8.
+2. Set your password, then sign in.
+3. You'll be asked to scan a QR code with an authenticator app (Google Authenticator,
+   Microsoft Authenticator or similar) because admins and supervisors need a second step.
+4. Go to **Admin → Company and connections** and fill in the letterhead and logo,
+   the **ServiceM8 API key** (then **Test connection** and **Sync jobs now**), and the
+   **Mobile Message** API username, password and sender ID (then **Send me a test SMS**;
+   your own mobile number must be saved on your user first).
+5. Go to **Admin → Users and permissions** and add staff. Each person gets a set-password link.
+   Use the **same email as in ServiceM8** so their jobs appear for them.
+
+### 11. Updating after new code is pushed
+
+```bash
+sudo -u b2b bash -c 'cd /opt/b2b-safety/app && git pull && .venv/bin/pip install -r requirements.txt && set -a && . ./.env && set +a && .venv/bin/python -m app.cli init-db'
+sudo systemctl restart b2b-safety
+```
+
+### 12. If something goes wrong
+
+```bash
+sudo journalctl -u b2b-safety -n 100 --no-pager
+```
+
+Copy the last 30 lines or so into the chat.
+
+### Limits of a plain-HTTP dev server
+
+Browsers only allow GPS, offline mode (service worker) and push notifications on HTTPS pages
+(or `localhost`). Over `http://SERVER_IP:8000` everything else works, including photos,
+signatures, PDFs and ServiceM8, but phones won't record GPS or work offline. To test those on a
+phone before the VPS, use Caddy with its own certificate:
+
+```bash
+sudo apt install -y caddy
+printf 'https://SERVER_IP {\n\ttls internal\n\treverse_proxy 127.0.0.1:8000\n}\n' | sudo tee /etc/caddy/Caddyfile
+sudo systemctl restart caddy
+```
+
+Then open `https://SERVER_IP` on the phone and accept the certificate warning, and set
+`BASE_URL=https://SERVER_IP` and `COOKIE_SECURE=true` in `.env`, then
+`sudo systemctl restart b2b-safety`. iPhones may still refuse offline mode with an untrusted
+certificate; the real VPS with a proper certificate avoids that.
+
+---
+
+## Part 2: production VPS
+
+Same as Part 1, with these differences:
+
+1. **Point a domain at the VPS** (for example `safety.bordertoborder.com.au`), then install Caddy:
+   `sudo apt install -y caddy`, copy `deploy/Caddyfile` to `/etc/caddy/Caddyfile`, put your
+   domain in it, and `sudo systemctl restart caddy`. Caddy gets the HTTPS certificate itself.
+2. **Skip** the `dev.conf` override in step 9, so the app only listens on `127.0.0.1` behind Caddy.
+3. In `.env`: `BASE_URL=https://YOUR_DOMAIN` and `COOKIE_SECURE=true`.
+4. **Firewall and SSH**:
+   ```bash
+   sudo ufw allow OpenSSH && sudo ufw allow 80/tcp && sudo ufw allow 443/tcp && sudo ufw enable
+   sudo apt install -y fail2ban unattended-upgrades
+   # In /etc/ssh/sshd_config set: PasswordAuthentication no  and  PermitRootLogin no ; then: sudo systemctl restart ssh
+   ```
+   PostgreSQL listens on localhost only by default; leave it that way.
+5. **Push notifications**: `.venv/bin/python -m app.cli vapid-keys`, paste both lines into `.env`, restart.
+6. **Backups and the server page** (as root):
+   ```bash
+   sudo apt install -y gnupg rclone
+   sudo sh -c 'openssl rand -base64 32 > /root/.b2b-backup-pass && chmod 600 /root/.b2b-backup-pass'
+   # store a copy of /root/.b2b-backup-pass somewhere safe off the server: backups can't be opened without it
+   sudo rclone config   # make a remote called "offsite" (for example Backblaze B2 or Google Drive)
+   (sudo crontab -l 2>/dev/null; echo '10 2 * * * /opt/b2b-safety/app/deploy/backup.sh >> /var/log/b2b-backup.log 2>&1'; echo '*/5 * * * * DOMAIN=YOUR_DOMAIN /opt/b2b-safety/app/deploy/server-stats.sh') | sudo crontab -
+   ```
+7. **Outside uptime monitor**: add the address `https://YOUR_DOMAIN/healthz` to a free monitor
+   (for example UptimeRobot) so you get a message if the server stops answering.
+
+### Restore a backup (test this every quarter)
+
+```bash
+sudo gpg --batch --pinentry-mode loopback --passphrase-file /root/.b2b-backup-pass -d /var/backups/b2b-safety/db-STAMP.dump.gpg > /tmp/db.dump
+sudo -u postgres createdb b2b_restore_test && sudo -u postgres pg_restore -d b2b_restore_test /tmp/db.dump
+sudo -u postgres psql b2b_restore_test -c "select count(*) from take5s;"
+sudo -u postgres dropdb b2b_restore_test && rm /tmp/db.dump
+```

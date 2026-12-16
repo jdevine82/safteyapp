@@ -1,0 +1,17 @@
+# Production (VPS): replace the address with the real domain. Caddy gets and renews the HTTPS certificate.
+safety.example.com.au {
+	encode gzip
+	header Strict-Transport-Security "max-age=31536000; includeSubDomains"
+	request_body {
+		max_size 20MB
+	}
+	reverse_proxy 127.0.0.1:8000
+}
+
+# Dev server on your own network (optional): HTTPS with Caddy's own certificate, so the
+# phone camera, GPS and offline mode can be tested. Phones will warn about the certificate.
+# Replace 192.168.1.50 with the server's IP, and comment out the block above.
+# https://192.168.1.50 {
+# 	tls internal
+# 	reverse_proxy 127.0.0.1:8000
+# }
