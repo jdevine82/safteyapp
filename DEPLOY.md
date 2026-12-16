@@ -53,14 +53,23 @@ sudo -u b2b bash -c 'cd /opt/b2b-safety/app && python3 -m venv .venv && .venv/bi
 
 ### 6. Make the database
 
-Pick a database password and use it in both places below (and in step 7).
+Pick a database password using **only letters and numbers** (symbols such as `@ : / # % ?` break
+the database address in step 7). Replace `CHOOSE_A_DB_PASSWORD` with it here and again in step 7.
 
 ```bash
 sudo -u postgres psql -c "CREATE USER b2b WITH PASSWORD 'CHOOSE_A_DB_PASSWORD';"
 sudo -u postgres psql -c "CREATE DATABASE b2b OWNER b2b;"
 ```
 
+If you get `password authentication failed for user "b2b"` later, set the password again with
+`sudo -u postgres psql -c "ALTER USER b2b WITH PASSWORD 'CHOOSE_A_DB_PASSWORD';"` and make sure
+step 7 uses exactly the same one.
+
 ### 7. Settings file
+
+The settings file is **`/opt/b2b-safety/app/.env`** (the name starts with a dot, so plain `ls`
+doesn't show it; use `sudo ls -la /opt/b2b-safety/app`). The commands below use the full path,
+so they work from any folder.
 
 ```bash
 sudo -u b2b cp /opt/b2b-safety/app/.env.example /opt/b2b-safety/app/.env
@@ -76,7 +85,11 @@ In the editor set:
 - `BASE_URL=http://SERVER_IP:8000` (find the IP with `hostname -I`)
 - `COOKIE_SECURE=false` (plain HTTP on your network)
 
-Save with **Ctrl+O, Enter**, exit with **Ctrl+X**.
+Save with **Ctrl+O, Enter**, exit with **Ctrl+X**. Check it:
+
+```bash
+sudo grep -E '^(DATABASE_URL|BASE_URL|COOKIE_SECURE)=' /opt/b2b-safety/app/.env
+```
 
 ### 8. Create the tables and the first admin
 
