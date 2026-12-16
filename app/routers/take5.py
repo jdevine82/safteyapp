@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session as DbSession
 
 from ..access import can_see_job, is_super, job_or_404
@@ -31,6 +31,7 @@ class ControlIn(BaseModel):
     text: str = Field(max_length=300)
     level: str = "administrative"
     custom: bool = False
+    source: str | None = None  # library | ai | past_job | user
     photo_required: bool = False
     photo_later: bool = False
     photo_ids: list[str] = []
@@ -40,6 +41,7 @@ class HazardIn(BaseModel):
     hazard_id: int | None = None
     name: str = Field(max_length=200)
     custom: bool = False
+    source: str | None = None  # rule | library | ai | past_job | user
     residual_risk: str = "low"
     controls: list[ControlIn] = []
 
@@ -59,6 +61,7 @@ class SuggestionIn(BaseModel):
     item_id: int | None = None
     source: str
     outcome: str
+    text: str | None = None
 
 
 class Take5In(BaseModel):
@@ -80,6 +83,14 @@ class Take5In(BaseModel):
     area_photo_ids: list[str] = []
     signatures: list[SignatureIn]
     suggestions: list[SuggestionIn] = []
+    ask_text: str | None = None  # what the worker typed in the home-screen box, if they started from there
+
+
+SOURCES = {"rule", "library", "past_job", "ai", "user"}
+
+
+def _src(v: str | None) -> str | None:
+    return v if v in SOURCES else None
 
 
 def _users(db, ids):
@@ -199,27 +210,38 @@ def submit(body: Take5In, request: Request, user: User = Depends(current_user), 
     for i, h in enumerate(body.hazards):
         hazard_id = h.hazard_id
         if h.custom or not hazard_id:
-            hz = Hazard(name=h.name.strip(), category="other", status="unchecked", added_by=user.id)
-            db.add(hz)
-            db.flush()
+            name = h.name.strip()[:200]
+            # the same wording again (by anyone) adds evidence to one queue entry instead of a duplicate
+            hz = db.scalar(select(Hazard).where(Hazard.status == "unchecked", func.lower(Hazard.name) == name.lower()).limit(1))
+            if not hz:
+                hz = Hazard(name=name, category="other", status="unchecked", added_by=user.id,
+                            source="ai" if h.source == "ai" else "worker")
+                db.add(hz)
+                db.flush()
+                custom_items.append(f"hazard: {hz.name}" + (" (AI suggestion)" if h.source == "ai" else ""))
             hazard_id = hz.id
-            custom_items.append(f"hazard: {hz.name}")
-        th = Take5Hazard(hazard_id=hazard_id, name=h.name.strip(), custom=h.custom, residual_risk=h.residual_risk, sort=i)
+        th = Take5Hazard(hazard_id=hazard_id, name=h.name.strip(), custom=h.custom, residual_risk=h.residual_risk, sort=i,
+                         source=_src(h.source))
         t5.hazards.append(th)
         for j, c in enumerate(h.controls):
             control_id = c.control_id
             photo_required = c.photo_required
             if c.custom or not control_id:
-                ctl = Control(hazard_id=hazard_id, text=c.text.strip(), level=c.level, status="unchecked", added_by=user.id)
-                db.add(ctl)
-                db.flush()
+                text = c.text.strip()[:300]
+                ctl = db.scalar(select(Control).where(Control.status == "unchecked", Control.hazard_id == hazard_id,
+                                                      func.lower(Control.text) == text.lower()).limit(1))
+                if not ctl:
+                    ctl = Control(hazard_id=hazard_id, text=text, level=c.level, status="unchecked", added_by=user.id,
+                                  source="ai" if c.source == "ai" else "worker")
+                    db.add(ctl)
+                    db.flush()
+                    custom_items.append(f"control: {ctl.text}" + (" (AI suggestion)" if c.source == "ai" else ""))
                 control_id = ctl.id
-                custom_items.append(f"control: {ctl.text}")
             else:
                 lib = db.get(Control, control_id)
                 photo_required = bool(lib and lib.photo_required) or photo_required
             th.controls.append(Take5Control(control_id=control_id, text=c.text.strip(), level=c.level, custom=c.custom,
-                                            photo_required=photo_required, photo_later=c.photo_later, sort=j))
+                                            source=_src(c.source), photo_required=photo_required, photo_later=c.photo_later, sort=j))
     db.flush()
 
     # photos: area photos and control evidence photos (uploaded first, by id)
@@ -245,8 +267,13 @@ def submit(body: Take5In, request: Request, user: User = Depends(current_user), 
             t5.needs_cosign = True
 
     for sg in body.suggestions[:200]:
-        db.add(SuggestionRecord(user_id=user.id, context="take5", context_id=t5.id, item_type=sg.item_type[:20],
-                                item_id=sg.item_id, source=sg.source[:20], outcome=sg.outcome[:20]))
+        if sg.outcome not in ("accepted", "rejected", "edited", "added") or sg.item_type not in ("hazard", "control", "task_type", "form"):
+            continue
+        db.add(SuggestionRecord(user_id=user.id, context="take5", context_id=t5.id, item_type=sg.item_type,
+                                item_id=sg.item_id, source=_src(sg.source) or "library", outcome=sg.outcome,
+                                task_type_id=t5.task_type_id, text=(sg.text or "")[:300] or None))
+    from ..services.learning import learn_phrase
+    learn_phrase(db, body.ask_text, t5.task_type_id, user.id)
 
     threshold = get_setting(db, "risk")["residual_needs_supervisor"]
     if body.decision == "stop" or at_or_above(t5.residual_risk, threshold):

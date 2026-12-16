@@ -141,7 +141,8 @@ class AskIn(BaseModel):
 
 @router.post("/assistant")
 def assistant(body: AskIn, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
-    """Phase 1: keyword matching only. Coded rules decide what is mandatory."""
+    """Keyword and learned-phrase matching, then coded rules decide what is mandatory. The phone then
+    asks /api/ai/assistant for AI considerations, shown separately and labelled as AI."""
     text = body.text.strip()[:500]
     if is_emergency(text):
         audit(db, user.id, "assistant.emergency", None, None, None, text=text)
@@ -172,11 +173,12 @@ def assistant(body: AskIn, user: User = Depends(current_user), db: DbSession = D
         if rule["take5"]:
             cards.append({"type": "form", "title": "Start Take 5, hazards prefilled",
                           "text": f"{task.name}" + (f", {job.title}" if job else ""),
-                          "action": {"take5": {"task_type_id": task.id, "job_id": job.id if job else None, "task_text": text}}})
+                          "action": {"take5": {"task_type_id": task.id, "job_id": job.id if job else None, "task_text": text,
+                                               "ask_text": text}}})
     else:
         cards.append({"type": "pick", "title": "Pick the task type",
                       "text": "I couldn't match that to a task. Pick one to start a Take 5.",
-                      "action": {"take5": {"task_text": text, "job_id": job.id if job else None}}})
+                      "action": {"take5": {"task_text": text, "ask_text": text, "job_id": job.id if job else None}}})
     low = text.lower()
     if "alone" in low or "by myself" in low or "on my own" in low:
         cards.append({"type": "point", "title": "Working alone",
@@ -188,7 +190,9 @@ def assistant(body: AskIn, user: User = Depends(current_user), db: DbSession = D
     audit(db, user.id, "assistant.asked", None, None, None, text=text,
           matched=task.name if task else None, job=job.id if job else None)
     db.commit()
-    return {"emergency": False, "task_type": {"id": task.id, "name": task.name} if task else None,
+    from ..services import ai as ai_service
+    return {"emergency": False, "ai": ai_service.status(db, user),
+            "task_type": {"id": task.id, "name": task.name} if task else None,
             "job": job_json(db, job, user) if job else None,
             "other_tasks": [{"id": t.id, "name": t.name} for t, _ in tasks[1:]], "cards": cards}
 

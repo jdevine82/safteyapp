@@ -27,7 +27,9 @@ function newDraft() {
   sessionStorage.removeItem("take5-prefill");
   return { id: uuid(), started_at: new Date().toISOString(), step: 1, job_id: pre.job_id || null, location_text: "",
            task_type_id: pre.task_type_id || null, task_text: pre.task_text || "", area_photos: [], hazards: [],
-           what_is_different: "", swms_or_permit_applies: null, decision: null, signers: [], gps: null, suggestions: {} };
+           what_is_different: "", swms_or_permit_applies: null, decision: null, signers: [], gps: null, suggestions: {},
+           ask_text: pre.ask_text || null, ai_items: (pre.ai_hazards || []).map((h) => ({ ...h, key: uuid(), from: "assistant" })),
+           ai_note: null, sp: undefined };
 }
 
 const hazardById = (id) => lib.hazards.find((h) => h.id === id);
@@ -53,6 +55,7 @@ route("/take5/new", async () => {
 });
 
 function show() {
+  d.ai_items = d.ai_items || []; // drafts saved before phase 3
   const fn = [null, step1, step2, step3, step4, step5, step6][d.step];
   fn();
 }
@@ -113,6 +116,7 @@ function step1() {
       d.task_text = el.querySelector("#tt-text").value.trim();
       if (d.job_id === null && !d.location_text) return "Pick a job or type the location.";
       if (!d.task_type_id) return "Pick the task.";
+      d.sp = undefined; // look up the starting point again for this job and task
       // prefill hazards required by rules for this task (only those; nothing else is pre-ticked)
       const t = taskType();
       if (!d.hazards.length && t) {
@@ -123,13 +127,45 @@ function step1() {
   });
 }
 
-function addHazard(h, reason, source = "library") {
+// Remember what was suggested and what the worker did with it (feeds ranking and the review queue).
+function note(itemType, id, source, outcome, text) {
+  const k = `${itemType}-${source}-${id || "t-" + (text || "").toLowerCase()}`;
+  d.suggestions[k] = { item_type: itemType, item_id: id || null, source, outcome, text: id ? null : text };
+}
+
+function controlOrder(t) {
+  const score = (t && t.control_score) || {}, pins = (t && t.control_pins) || {};
+  return (a, b) => (LEVEL_ORDER.indexOf(a.level) - LEVEL_ORDER.indexOf(b.level))
+    || ((pins[b.id] === "pin") - (pins[a.id] === "pin")) || ((score[b.id] || 0) - (score[a.id] || 0));
+}
+
+function addHazard(h, reason, source = "library", { aiControlIds = [], checkedIds = [] } = {}) {
   if (!h || d.hazards.some((x) => x.hazard_id === h.id)) return;
-  const controls = [...h.controls].sort((a, b) => LEVEL_ORDER.indexOf(a.level) - LEVEL_ORDER.indexOf(b.level)).map((c) => ({
+  const t = taskType();
+  const pins = (t && t.control_pins) || {};
+  const controls = [...h.controls].filter((c) => c.required || pins[c.id] !== "block").sort(controlOrder(t)).map((c) => ({
     key: uuid(), control_id: c.id, text: c.text, level: c.level, custom: false, photo_required: c.photo_required,
-    required: c.required, photo_later: false, photo_ids: [], checked: c.required, unchecked: c.unchecked }));
+    required: c.required, photo_later: false, photo_ids: [], checked: c.required || checkedIds.includes(c.id), unchecked: c.unchecked,
+    pinned: pins[c.id] === "pin", ai: aiControlIds.includes(c.id),
+    source: aiControlIds.includes(c.id) ? "ai" : checkedIds.includes(c.id) ? source : "library" }));
   d.hazards.push({ key: uuid(), hazard_id: h.id, name: h.name, custom: false, required_reason: reason || null,
                    residual_risk: null, controls, source });
+}
+
+// An AI suggestion the worker ticked. Nothing is pre-ticked; AI controls are offered, not chosen.
+function addAiItem(it, name) {
+  const h = it.hazard_id && hazardById(it.hazard_id);
+  if (h) {
+    addHazard(h, null, "ai", { aiControlIds: it.control_ids || [] });
+    const hz = d.hazards.find((x) => x.hazard_id === h.id);
+    if (hz && it.control_text && !(it.control_ids || []).length && !hz.controls.some((c) => c.text.toLowerCase() === it.control_text.toLowerCase()))
+      hz.controls.push({ key: uuid(), control_id: null, text: it.control_text, level: "administrative", custom: true, ai: true, source: "ai",
+                         photo_required: false, photo_later: false, photo_ids: [], checked: false });
+    return;
+  }
+  d.hazards.push({ key: uuid(), hazard_id: null, name, custom: true, residual_risk: null, source: "ai", ai_key: it.key,
+    controls: it.control_text ? [{ key: uuid(), control_id: null, text: it.control_text, level: "administrative", custom: true, ai: true,
+      source: "ai", photo_required: false, photo_later: false, photo_ids: [], checked: false }] : [] });
 }
 
 // ---- Step 2: photo
@@ -153,26 +189,66 @@ async function step2() {
 }
 
 // ---- Step 3: hazards
-function step3() {
+async function loadStartingPoint() {
+  if (d.sp !== undefined || !state.online || (!d.job_id && !d.task_type_id)) return;
+  d.sp = null;
+  try {
+    const q = new URLSearchParams();
+    if (d.job_id) q.set("job_id", d.job_id);
+    if (d.task_type_id) q.set("task_type_id", d.task_type_id);
+    d.sp = (await api(`/api/take5-starting-point?${q}`)).starting_point;
+  } catch (_) { d.sp = null; }
+  await save();
+}
+
+async function step3() {
+  await loadStartingPoint();
   const t = taskType();
   const total = t ? t.jobs_count : 0;
-  const suggested = t ? [...t.hazards].sort((a, b) => (b.required - a.required) || (b.used - a.used)) : [];
+  const suggested = t ? t.hazards : []; // already ranked: required, pinned, then by recent use
   const chosen = new Set(d.hazards.map((h) => h.hazard_id).filter(Boolean));
-  const row = (h, sub, checked, attrs) => `<label class="check ${checked ? "on" : ""}"><input type="checkbox" ${attrs} ${checked ? "checked" : ""}>
-    <span><span class="t">${esc(h.name)}</span><span class="s">${esc(sub)}</span></span></label>`;
+  const row = (h, sub, checked, attrs, chip = "") => `<label class="check ${checked ? "on" : ""}"><input type="checkbox" ${attrs} ${checked ? "checked" : ""}>
+    <span><span class="t">${esc(h.name)} ${chip}</span><span class="s">${esc(sub)}</span></span></label>`;
+  const aiByHazard = Object.fromEntries(d.ai_items.filter((i) => i.hazard_id).map((i) => [i.hazard_id, i]));
   const sugHtml = suggested.map((l) => {
     const h = hazardById(l.hazard_id);
     if (!h) return "";
-    const sub = l.required ? (l.reason || "Required") : total ? `Used on ${l.used} of ${total} similar jobs` : (h.hint || "Suggested for this task");
-    return row(h, sub, chosen.has(h.id), `data-h="${h.id}"`);
+    const seen = aiByHazard[h.id];
+    let sub = l.required ? (l.reason || "Required") : total && l.used ? `Used on ${l.used} of the last ${total} similar jobs`
+      : (h.hint || "Suggested for this task");
+    if (seen) sub += ` · AI: ${seen.seen || seen.why || "also suggested"}`;
+    const chip = (l.pinned ? '<span class="chip">Pinned</span>' : l.learned ? '<span class="chip">Often added</span>' : "")
+      + (seen ? ' <span class="chip ai">AI suggestion</span>' : "");
+    return row(h, sub, chosen.has(h.id), `data-h="${h.id}"`, chip);
   }).join("");
   const suggestedIds = new Set(suggested.map((l) => l.hazard_id));
-  const extra = d.hazards.filter((h) => h.custom || (h.hazard_id && !suggestedIds.has(h.hazard_id)));
-  const extraHtml = extra.map((h) => row(h, h.custom ? "Added by you · sent to admin to check" : "Added from the library", true, `data-key="${h.key}"`)).join("");
-  const others = lib.hazards.filter((h) => !suggestedIds.has(h.id) && !chosen.has(h.id));
+  const aiIds = new Set(d.ai_items.map((i) => i.hazard_id).filter(Boolean));
+  const extra = d.hazards.filter((h) => !h.ai_key && (h.custom || (h.hazard_id && !suggestedIds.has(h.hazard_id) && !aiIds.has(h.hazard_id))));
+  const extraHtml = extra.map((h) => row(h, h.custom ? "Added by you · sent to admin to check" : h.source === "past_job" ? "From the earlier Take 5" : "Added from the library", true, `data-key="${h.key}"`)).join("");
+  const others = lib.hazards.filter((h) => !suggestedIds.has(h.id) && !chosen.has(h.id) && !h.unchecked);
+  const sp = d.sp && !d.sp_used ? `<div class="card"><div class="title">Start from an earlier Take 5?</div>
+      <p class="muted small">T5-${d.sp.number}, ${esc(d.sp.why)}, ${esc(new Date(d.sp.date).toLocaleDateString("en-AU"))}. Copies its ${d.sp.hazards.length} hazard${d.sp.hazards.length > 1 ? "s" : ""} and controls. You still check each one.</p>
+      <button class="btn small" id="usesp">Use it as a starting point</button></div>` : "";
+  const conf = { high: "Likely", medium: "Possible", low: "Unsure" };
+  const aiRow = (it) => {
+    const on = it.hazard_id ? chosen.has(it.hazard_id) : d.hazards.some((h) => h.ai_key === it.key);
+    const sub = [it.seen || it.why, it.confidence ? conf[it.confidence] : null, it.in_library ? null : "Not yet verified"].filter(Boolean).join(" · ");
+    return `<label class="check ${on ? "on" : ""}"><input type="checkbox" data-ai="${it.key}" ${on ? "checked" : ""}>
+      <span class="grow"><span class="t">${esc(it.name)} <span class="chip ai">AI suggestion</span></span><span class="s">${esc(sub)}</span>
+      ${!it.in_library && !on ? `<input type="text" data-aiedit="${it.key}" value="${esc(it.edit ?? it.name)}" aria-label="Change the wording before adding" style="margin-top:6px">` : ""}</span></label>`;
+  };
+  const canAi = state.online && d.area_photos.length;
+  const aiHtml = `<section class="card" style="display:flex;flex-direction:column;gap:8px">
+      <div class="row"><div class="title grow">AI suggestions</div>${canAi ? `<button class="btn small secondary" id="aiphoto">${icons.camera} ${d.ai_items.some((i) => i.from === "photo") ? "Ask again" : "Suggest from photo"}</button>` : ""}</div>
+      ${!d.area_photos.length ? '<div class="muted small">Go back a step and take a work-area photo to get suggestions from it.</div>' : !state.online ? '<div class="muted small">Needs signal. The library suggestions above work offline.</div>' : ""}
+      ${d.ai_note ? `<div class="muted small">${esc(d.ai_note)}</div>` : ""}
+      <div class="list" id="ailist">${d.ai_items.filter((i) => !(i.hazard_id && suggestedIds.has(i.hazard_id))).map(aiRow).join("")}</div>
+      ${d.ai_items.length ? '<div class="notice">AI suggestions can miss hazards or get them wrong. Check the site yourself.</div>' : ""}</section>`;
   mount(frame("What hazards are here?", `
     <p class="muted">${t ? `Suggested for ${esc(t.name.toLowerCase())}.` : ""} Tick each one that is here today.</p>
+    ${sp}
     <div class="list">${sugHtml}${extraHtml}</div>
+    ${aiHtml}
     <details class="card"><summary class="title">Add another hazard</summary>
       <div class="list" style="margin-top:10px">
         <select id="pick"><option value="">Pick from the library…</option>${others.map((h) => `<option value="${h.id}">${esc(h.name)}</option>`).join("")}</select>
@@ -180,15 +256,59 @@ function step3() {
       </div></details>`), (el) => {
     el.querySelectorAll("input[data-h]").forEach((cb) => cb.addEventListener("change", async () => {
       const h = hazardById(Number(cb.dataset.h));
-      if (cb.checked) addHazard(h);
+      const l = suggested.find((x) => x.hazard_id === h.id) || {};
+      if (cb.checked && aiByHazard[h.id] && !l.required) addAiItem(aiByHazard[h.id], h.name);
+      else if (cb.checked) addHazard(h, l.required ? l.reason : null, l.required ? "rule" : "library");
       else d.hazards = d.hazards.filter((x) => x.hazard_id !== h.id);
-      d.suggestions[`hazard-${h.id}`] = cb.checked ? "accepted" : "rejected";
       cb.closest(".check").classList.toggle("on", cb.checked);
       await save();
     }));
     el.querySelectorAll("input[data-key]").forEach((cb) => cb.addEventListener("change", async () => {
       if (!cb.checked) { d.hazards = d.hazards.filter((x) => x.key !== cb.dataset.key); await save(); step3(); }
     }));
+    el.querySelectorAll("input[data-aiedit]").forEach((inp) => inp.addEventListener("input", () => {
+      d.ai_items.find((i) => i.key === inp.dataset.aiedit).edit = inp.value; save();
+    }));
+    el.querySelectorAll("input[data-ai]").forEach((cb) => cb.addEventListener("change", async () => {
+      const it = d.ai_items.find((i) => i.key === cb.dataset.ai);
+      if (cb.checked) {
+        const name = (it.edit ?? it.name).trim() || it.name;
+        it.edited = !it.in_library && name !== it.name;
+        addAiItem(it, name);
+      } else d.hazards = d.hazards.filter((h) => (it.hazard_id ? h.hazard_id !== it.hazard_id : h.ai_key !== it.key));
+      await save(); step3();
+    }));
+    const aiBtn = el.querySelector("#aiphoto");
+    if (aiBtn) aiBtn.onclick = async () => {
+      aiBtn.disabled = true; aiBtn.textContent = "Looking at the photo…";
+      try {
+        const f = new FormData();
+        for (const id of d.area_photos.slice(0, 3)) {
+          const rec = await idb.get("blobs", id);
+          if (rec) f.append("files", rec.blob, "photo.jpg");
+        }
+        if (d.task_type_id) f.append("task_type_id", d.task_type_id);
+        if (d.task_text) f.append("task_text", d.task_text);
+        const r = await api("/api/ai/photo-hazards", { method: "POST", form: f });
+        if (!r.ok) { d.ai_note = r.reason; }
+        else {
+          const keep = d.ai_items.filter((i) => i.from !== "photo");
+          const known = new Set(keep.map((i) => i.hazard_id || i.name.toLowerCase()));
+          const fresh = r.items.filter((i) => !known.has(i.hazard_id || i.name.toLowerCase())).map((i) => ({ ...i, key: uuid(), from: "photo" }));
+          d.ai_items = [...keep, ...fresh];
+          d.ai_note = !r.photo_usable ? "The photo wasn't clear enough. Try another one." : r.note || (fresh.length ? null : "Nothing extra spotted in the photo.");
+        }
+      } catch (e) { d.ai_note = e.message; }
+      await save(); step3();
+    };
+    const usesp = el.querySelector("#usesp");
+    if (usesp) usesp.onclick = async () => {
+      for (const x of d.sp.hazards) {
+        const h = hazardById(x.hazard_id);
+        if (h) addHazard(h, null, "past_job", { checkedIds: x.control_ids });
+      }
+      d.sp_used = true; await save(); step3();
+    };
     el.querySelector("#pick").addEventListener("change", async (e) => {
       if (!e.target.value) return;
       addHazard(hazardById(Number(e.target.value)), null, "user");
@@ -200,7 +320,18 @@ function step3() {
       d.hazards.push({ key: uuid(), hazard_id: null, name, custom: true, residual_risk: null, controls: [], source: "user" });
       await save(); step3();
     };
-    wire(el, async () => (d.hazards.length ? null : "Tick at least one hazard."));
+    wire(el, async () => {
+      if (!d.hazards.length) return "Tick at least one hazard.";
+      // record what was offered and what was chosen
+      const ids = new Set(d.hazards.map((h) => h.hazard_id).filter(Boolean));
+      for (const l of suggested) note("hazard", l.hazard_id, l.required ? "rule" : "library", ids.has(l.hazard_id) ? "accepted" : "rejected");
+      for (const it of d.ai_items) {
+        const hz = it.hazard_id ? d.hazards.find((h) => h.hazard_id === it.hazard_id) : d.hazards.find((h) => h.ai_key === it.key);
+        note("hazard", it.hazard_id, "ai", !hz ? "rejected" : it.edited ? "edited" : "accepted", it.hazard_id ? null : it.name);
+      }
+      if (d.sp_used) for (const x of d.sp.hazards) note("hazard", x.hazard_id, "past_job", ids.has(x.hazard_id) ? "accepted" : "rejected");
+      return null;
+    });
   });
 }
 
@@ -214,9 +345,11 @@ async function step4() {
     const ctl = await Promise.all(h.controls.map(async (c) => {
       const sub = [LEVEL_LABEL[c.level] || c.level];
       if (c.required) sub.push("Required");
-      if (c.custom) sub.push("Added by you · sent to admin to check");
+      if (c.custom && c.ai) sub.push("Not yet verified · sent to admin to check if you use it");
+      else if (c.custom) sub.push("Added by you · sent to admin to check");
       else if (c.unchecked) sub.push("Not yet checked by admin");
-      else if (total && use[c.control_id]) sub.push(`Used on ${use[c.control_id]} of ${total} jobs`);
+      else if (total && use[c.control_id]) sub.push(`Used on ${use[c.control_id]} of the last ${total} similar jobs`);
+      if (c.pinned) sub.push("Pinned by a supervisor");
       let photo = "";
       if (c.checked && c.photo_required) {
         const th = await Promise.all(c.photo_ids.map(async (id) => `<img src="${await photoURL(id)}" alt="Control photo">`));
@@ -226,7 +359,7 @@ async function step4() {
           <div class="thumbs" style="margin-top:6px">${th.join("")}</div></div>`;
       }
       return `<label class="check ${c.checked ? "on" : ""}"><input type="checkbox" data-c="${c.key}" ${c.checked ? "checked" : ""}>
-        <span><span class="t">${esc(c.text)}</span><span class="s">${esc(sub.join(" · "))}</span></span></label>${photo}`;
+        <span><span class="t">${esc(c.text)}${c.ai ? ' <span class="chip ai">AI suggestion</span>' : ""}</span><span class="s">${esc(sub.join(" · "))}</span></span></label>${photo}`;
     }));
     const rk = (lvl) => `<button type="button" class="${lvl}" data-risk="${h.key}" data-lvl="${lvl}" aria-pressed="${h.residual_risk === lvl}">${lvl[0].toUpperCase() + lvl.slice(1)}</button>`;
     parts.push(`<section class="card" style="display:flex;flex-direction:column;gap:8px">
@@ -242,7 +375,6 @@ async function step4() {
     const find = (key) => { for (const h of d.hazards) for (const c of h.controls) if (c.key === key) return c; };
     el.querySelectorAll("input[data-c]").forEach((cb) => cb.addEventListener("change", async () => {
       const c = find(cb.dataset.c); c.checked = cb.checked;
-      if (c.control_id) d.suggestions[`control-${c.control_id}`] = cb.checked ? "accepted" : "rejected";
       await save(); if (c.photo_required) step4(); else cb.closest(".check").classList.toggle("on", cb.checked);
     }));
     el.querySelectorAll("[data-photo]").forEach((b) => b.addEventListener("click", async (e) => {
@@ -263,7 +395,7 @@ async function step4() {
       const inp = el.querySelector(`[data-own="${b.dataset.addown}"]`);
       const text = inp.value.trim(); if (!text) return;
       d.hazards.find((h) => h.key === b.dataset.addown).controls.push({ key: uuid(), control_id: null, text, level: "administrative",
-        custom: true, photo_required: false, photo_later: false, photo_ids: [], checked: true });
+        custom: true, source: "user", photo_required: false, photo_later: false, photo_ids: [], checked: true });
       await save(); step4();
     }));
     wire(el, async () => {
@@ -272,6 +404,14 @@ async function step4() {
         if (!h.residual_risk) return `Rate the risk left for: ${h.name}`;
         for (const c of h.controls) if (c.checked && c.photo_required && !c.photo_ids.length && !c.photo_later)
           return `Take the photo for "${c.text}" or choose Add later today.`;
+      }
+      // Controls are alternatives, so an unticked library control isn't a rejection. Only AI controls and
+      // ones copied from an earlier Take 5 count as rejected when left unticked.
+      for (const h of d.hazards) for (const c of h.controls) {
+        if (c.required || (c.custom && !c.ai)) continue;
+        const src = c.ai ? "ai" : c.source === "past_job" ? "past_job" : "library";
+        if (src === "library" && !c.checked) continue;
+        note("control", c.control_id, src, c.checked ? "accepted" : "rejected", c.control_id ? null : c.text);
       }
       return null;
     });
@@ -360,16 +500,18 @@ function buildPayload() {
   const signedTimes = d.signers.map((s) => s.signed_at).sort();
   const photos = [...d.area_photos];
   const hazards = d.hazards.map((h) => ({
-    hazard_id: h.hazard_id, name: h.name, custom: h.custom, residual_risk: h.residual_risk,
+    hazard_id: h.hazard_id, name: h.name, custom: h.custom, residual_risk: h.residual_risk, source: h.source || "library",
     controls: h.controls.filter((c) => c.checked).map((c) => {
       photos.push(...c.photo_ids);
       return { control_id: c.control_id, text: c.text, level: c.level, custom: c.custom, photo_required: c.photo_required,
+               source: c.ai ? "ai" : c.custom ? "user" : (c.source || "library"),
                photo_later: c.photo_later && !c.photo_ids.length, photo_ids: c.photo_ids };
     }),
   }));
-  const suggestions = Object.entries(d.suggestions).map(([k, outcome]) => {
-    const [item_type, id] = k.split("-");
-    return { item_type, item_id: Number(id), source: "library", outcome };
+  const suggestions = Object.entries(d.suggestions).map(([k, v]) => {
+    if (typeof v === "object") return v;
+    const [item_type, id] = k.split("-"); // drafts saved before phase 3
+    return { item_type, item_id: Number(id), source: "library", outcome: v };
   });
   return {
     photos,
@@ -379,7 +521,7 @@ function buildPayload() {
       what_is_different: d.what_is_different, swms_or_permit_applies: d.swms_or_permit_applies, decision: d.decision,
       completed_offline: !state.online, hazards, area_photo_ids: d.area_photos,
       signatures: d.signers.map((s) => ({ user_id: s.user_id, name: s.name, note: s.note, signed_at: s.signed_at, lat: s.lat, lng: s.lng, png: s.png })),
-      suggestions },
+      suggestions, ask_text: d.ask_text || null },
   };
 }
 

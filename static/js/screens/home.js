@@ -36,7 +36,7 @@ route("/", async () => {
       <label for="asktext" class="title">What are you about to do?</label>
       <textarea id="asktext" rows="2" placeholder="For example: replacing a ceiling fan at Smith St, on a ladder" style="min-height:72px"></textarea>
       <div class="muted small">Tap the microphone on your keyboard to speak.</div>
-      <button class="btn" type="submit" ${state.online ? "" : "disabled"}>Show me what I need</button>
+      <button class="btn" type="submit">${state.online ? "Show me what I need" : "Pick the task (offline)"}</button>
     </form>
     <a class="btn big" href="#/take5/new">Start Take 5</a>
     <a class="btn secondary block" href="#/incident/new/near_miss" ${state.online ? "" : 'aria-disabled="true"'}>Report a near miss</a>
@@ -57,11 +57,44 @@ route("/", async () => {
   });
 });
 
+const EMERGENCY = ["shock", "electrocuted", "injury", "injured", "fire", "collapse", "unconscious", "bleeding", "fell", "fallen", "burn", "not breathing"]; // same as the server list
+
+// Offline, or when the server can't be reached: a task picker using keyword matching on the cached library.
+async function offlinePicker(text) {
+  const lib = await idb.get("kv", "library");
+  const said = " " + text.toLowerCase().replace(/[^a-z0-9]+/g, " ") + " ";
+  const scored = (lib ? lib.task_types : []).map((t) => {
+    let n = 0;
+    for (const k of t.keywords || []) if (said.includes(" " + k.toLowerCase() + " ")) n += 2 + k.split(" ").length;
+    for (const w of t.name.toLowerCase().split(/\s+/)) if (w.length > 3 && said.includes(" " + w + " ")) n += 1;
+    return [t, n];
+  }).sort((a, b) => b[1] - a[1]);
+  const top = scored.filter(([, n]) => n > 0).slice(0, 3).map(([t]) => t);
+  const rest = scored.map(([t]) => t).filter((t) => !top.includes(t));
+  const btn = (t) => `<button class="btn ${top.includes(t) ? "" : "secondary"} block" data-tt="${t.id}" style="margin-top:6px">${esc(t.name)}${t.high_risk ? " (SWMS required)" : ""}</button>`;
+  mount(layout({ title: "Pick the task", body: `
+    <div class="card amber"><div class="title">No signal</div><p>Pick the task to start your Take 5. Suggestions come from the library saved on this phone.</p></div>
+    <div class="card"><div class="muted small">You said</div><p>${esc(text)}</p></div>
+    ${top.length ? `<h3>Best matches</h3>${top.map(btn).join("")}` : ""}
+    <details class="card"><summary class="title">All tasks</summary>${rest.map(btn).join("")}</details>` }), (el) => {
+    el.querySelectorAll("[data-tt]").forEach((b) => b.onclick = () => {
+      sessionStorage.setItem("take5-prefill", JSON.stringify({ task_type_id: Number(b.dataset.tt), task_text: text, ask_text: text }));
+      go("#/take5/new");
+    });
+  });
+}
+
 route("/assistant", async () => {
   const text = sessionStorage.getItem("ask") || "";
   if (!text) return go("#/");
-  const r = await api("/api/assistant", { method: "POST", body: { text } });
+  const low = " " + text.toLowerCase() + " ";
+  if (EMERGENCY.some((w) => low.includes(" " + w + " "))) return emergency(); // emergencies skip everything else
+  if (!state.online) return offlinePicker(text);
+  let r;
+  try { r = await api("/api/assistant", { method: "POST", body: { text } }); }
+  catch (e) { if (e.status === 0) return offlinePicker(text); throw e; }
   if (r.emergency) return emergency();
+  let aiHazards = [];
   const cardHtml = (c) => {
     const cls = { required: "red", warning: "amber", form: "", point: "", pick: "" }[c.type] || "";
     const btn = c.action && c.action.take5 ? `<button class="btn block" data-take5='${esc(JSON.stringify(c.action.take5))}' style="margin-top:8px">${c.type === "pick" ? "Pick and start Take 5" : "Start Take 5"}</button>` : c.url ? `<a class="btn block" href="${esc(c.url)}" style="margin-top:8px">Open</a>` : "";
@@ -74,13 +107,67 @@ route("/assistant", async () => {
     ${r.task_type ? `<div class="row wrap"><span class="chip blue">${esc(r.task_type.name)}</span>${r.job ? `<span class="chip">${esc(r.job.title)}, ${esc(r.job.address)}</span>` : ""}</div>` : ""}
     ${r.cards.map(cardHtml).join("")}
     ${r.other_tasks.length ? `<div class="muted small">Not right? Also matched: ${r.other_tasks.map((t) => esc(t.name)).join(", ")}</div>` : ""}
+    <div id="ai">${r.ai && r.ai.available ? '<div class="card"><div class="title">Checking with AI for anything else…</div><div class="muted small">The cards above are ready to use now.</div></div>'
+      : `<div class="muted small">${esc((r.ai && r.ai.reason) || "")}</div>`}</div>
     <div class="notice">These are suggestions only. You and your supervisor remain responsible for the Take 5.</div>` }), (el) => {
-    el.querySelectorAll("[data-take5]").forEach((b) => b.addEventListener("click", () => {
-      sessionStorage.setItem("take5-prefill", b.dataset.take5);
+    const wireTake5 = (root) => root.querySelectorAll("[data-take5]").forEach((b) => b.addEventListener("click", () => {
+      const pre = JSON.parse(b.dataset.take5);
+      if (aiHazards.length) pre.ai_hazards = aiHazards;
+      sessionStorage.setItem("take5-prefill", JSON.stringify(pre));
       go("#/take5/new");
     }));
+    wireTake5(el);
+    if (!(r.ai && r.ai.available)) return;
+    const box = el.querySelector("#ai");
+    const askAi = async (answers = []) => {
+      let a;
+      try {
+        a = await api("/api/ai/assistant", { method: "POST", body: { text, task_type_id: r.task_type ? r.task_type.id : null,
+          job_id: r.job ? r.job.id : null, answers } });
+      } catch (e) { box.innerHTML = `<div class="muted small">AI suggestions didn't load: ${esc(e.message)}</div>`; return; }
+      if (a.emergency) return emergency();
+      if (!a.ok) { box.innerHTML = `<div class="muted small">${esc(a.reason)}</div>`; return; }
+      aiHazards = a.hazards.map((h) => ({ hazard_id: h.hazard_id, name: h.name, in_library: h.in_library, why: h.why }));
+      const tag = '<span class="chip ai">AI suggestion</span>';
+      const parts = [];
+      if (a.task_type) {
+        const pre = { task_type_id: a.task_type.id, job_id: r.job ? r.job.id : null, task_text: text, ask_text: text };
+        parts.push(`<div class="card"><div class="row"><div class="title grow">${r.task_type ? "Could this be" : "This looks like"}: ${esc(a.task_type.name)}</div>${tag}</div>
+          ${a.task_type.high_risk ? '<p class="small" style="color:var(--red);font-weight:600">High-risk task: a SWMS is required.</p>' : ""}
+          <button class="btn ${r.task_type ? "secondary" : ""} block" data-take5='${esc(JSON.stringify(pre))}' style="margin-top:8px">Start Take 5 for this task</button></div>`);
+      }
+      if (a.questions.length) {
+        parts.push(`<div class="card blue"><div class="row"><div class="title grow">A quick question</div>${tag}</div>
+          ${a.questions.map((q, i) => `<p style="margin-bottom:4px">${esc(q)}</p><div class="chips" data-q="${i}">
+            ${["Yes", "No", "Not sure"].map((o) => `<button type="button" data-a="${o}" aria-pressed="false">${o}</button>`).join("")}</div>`).join("")}
+          <button class="btn small" id="answer" style="margin-top:8px">Update suggestions</button></div>`);
+      }
+      if (a.hazards.length) parts.push(`<div class="card"><div class="row"><div class="title grow">Hazards to look for</div>${tag}</div>
+        <ul>${a.hazards.map((h) => `<li><b>${esc(h.name)}</b>${h.why ? `: ${esc(h.why)}` : ""}${h.in_library ? "" : ' <span class="muted small">(not yet verified)</span>'}</li>`).join("")}</ul>
+        <div class="muted small">These are offered, not ticked, when you start the Take 5.</div></div>`);
+      if (a.points.length) parts.push(`<div class="card"><div class="row"><div class="title grow">Points to record</div>${tag}</div>
+        <ul>${a.points.map((p) => `<li>${esc(p)}</li>`).join("")}</ul></div>`);
+      if (a.forms.length) parts.push(...a.forms.map((f) => `<div class="card"><div class="row"><div class="title grow">${esc(f.name)}</div>${tag}</div>
+        <p>${esc(f.why)}</p><a class="btn secondary block" href="#/fill/${f.id}">Open form</a></div>`));
+      box.innerHTML = parts.join("") + `<div class="notice">${esc(a.disclaimer)}</div>`;
+      wireTake5(box);
+      box.querySelectorAll("[data-q] button").forEach((b) => b.onclick = () => {
+        b.parentElement.querySelectorAll("button").forEach((x) => x.setAttribute("aria-pressed", x === b ? "true" : "false"));
+      });
+      const ans = box.querySelector("#answer");
+      if (ans) ans.onclick = () => {
+        const answers = a.questions.map((q, i) => {
+          const sel = box.querySelector(`[data-q="${i}"] [aria-pressed=true]`);
+          return sel ? { question: q, answer: sel.dataset.a } : null;
+        }).filter(Boolean);
+        if (!answers.length) return toast("Tap an answer first.");
+        box.innerHTML = '<div class="card"><div class="title">Updating…</div></div>';
+        askAi(answers);
+      };
+    };
+    askAi();
   });
-}, { online: true });
+});
 
 export function emergency() {
   mount(layout({ title: "Emergency", body: `
@@ -113,6 +200,10 @@ route("/library", async () => {
   if (!lib) throw new Error("The library isn't on this phone yet. Open the app once with signal.");
   const hz = Object.fromEntries(lib.hazards.map((h) => [h.id, h]));
   const level = { eliminate: "Remove the hazard", substitute: "Substitute", isolate: "Isolate", engineer: "Engineering", administrative: "Procedure", ppe: "PPE" };
+  const canPin = state.online && isSuper(state.me);
+  const pinbar = (tt, type, id, mode) => `<div class="pinbar">
+    <button type="button" data-pin="${tt}/${type}/${id}" data-mode="${mode === "pin" ? "clear" : "pin"}" aria-pressed="${mode === "pin"}">${mode === "pin" ? "Pinned" : "Pin to top"}</button>
+    <button type="button" data-pin="${tt}/${type}/${id}" data-mode="${mode === "block" ? "clear" : "block"}" aria-pressed="${mode === "block"}">${mode === "block" ? "Blocked" : "Block"}</button></div>`;
   mount(layout({ title: "Library", backTo: false, body: `
     ${state.online ? `<div class="list">
       <a class="card link" href="#/swms?status=approved"><div class="title">SWMS</div><div class="muted small">Approved safe work method statements</div></a>
@@ -123,9 +214,25 @@ route("/library", async () => {
     </div>` : ""}
     <h3>Hazard library</h3>
     <p class="muted">Hazards and controls for each task type, strongest controls first.</p>
+    ${canPin ? '<p class="muted small">Supervisors: pin a hazard or control to the top of the suggestions for a task, or block one that should never be offered. Items required by a rule can\'t be blocked.</p>' : ""}
     ${lib.task_types.map((t) => `<details class="card"><summary class="title">${esc(t.name)} ${t.high_risk ? '<span class="chip red">SWMS required</span>' : ""}</summary>
-      ${t.hazards.map((l) => { const h = hz[l.hazard_id]; if (!h) return ""; return `<div style="margin-top:10px"><b>${esc(h.name)}</b> ${l.required ? '<span class="chip red">Required</span>' : ""}
-        <ul>${h.controls.map((c) => `<li>${esc(c.text)} <span class="ctl-level">${level[c.level] || c.level}</span>${c.photo_required ? ' <span class="chip blue">Photo</span>' : ""}</li>`).join("")}</ul></div>`; }).join("")}
+      ${t.jobs_count ? `<div class="muted small" style="margin-top:6px">Ranked by use on the last ${t.jobs_count} Take 5s for this task.</div>` : ""}
+      ${t.hazards.map((l) => { const h = hz[l.hazard_id]; if (!h) return ""; return `<div style="margin-top:10px"><b>${esc(h.name)}</b> ${l.required ? '<span class="chip red">Required</span>' : ""}${l.pinned ? ' <span class="chip">Pinned</span>' : ""}${l.learned ? ' <span class="chip">Often added</span>' : ""}
+        ${canPin && !l.required ? pinbar(t.id, "hazard", h.id, l.pinned ? "pin" : null) : ""}
+        <ul>${h.controls.map((c) => { const m = (t.control_pins || {})[c.id]; return `<li${m === "block" ? ' style="opacity:.55"' : ""}>${esc(c.text)} <span class="ctl-level">${level[c.level] || c.level}</span>${c.photo_required ? ' <span class="chip blue">Photo</span>' : ""}${m === "pin" ? ' <span class="chip">Pinned</span>' : m === "block" ? ' <span class="chip">Blocked</span>' : ""}
+          ${canPin && !c.required ? pinbar(t.id, "control", c.id, m) : ""}</li>`; }).join("")}</ul></div>`; }).join("")}
+      ${canPin && (t.hazard_blocks || []).length ? `<div style="margin-top:10px"><div class="muted small">Blocked for this task</div>${t.hazard_blocks.map((id) => hz[id] ? `<div><b style="opacity:.6">${esc(hz[id].name)}</b>${pinbar(t.id, "hazard", id, "block")}</div>` : "").join("")}</div>` : ""}
     </details>`).join("")}
-    <div class="notice">The starter library is a draft from the spec. A supervisor should review it before real use.</div>` }));
+    <div class="notice">The starter library is a draft from the spec. A supervisor should review it before real use.</div>` }), (el) => {
+    el.querySelectorAll("[data-pin]").forEach((b) => b.onclick = async () => {
+      const [task_type_id, item_type, item_id] = b.dataset.pin.split("/");
+      const open = [...el.querySelectorAll("details")].map((x) => x.open);
+      try {
+        await api("/api/suggestion-pins", { method: "POST", body: { task_type_id: Number(task_type_id), item_type, item_id: Number(item_id), mode: b.dataset.mode } });
+        toast(b.dataset.mode === "clear" ? "Cleared" : b.dataset.mode === "pin" ? "Pinned to the top for this task" : "Blocked for this task");
+        await go("#/library");
+        document.querySelectorAll("details").forEach((x, i) => { if (open[i]) x.open = true; });
+      } catch (e) { toast(e.message); }
+    });
+  });
 });

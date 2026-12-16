@@ -13,9 +13,9 @@ from ..audit import audit
 from ..config import settings
 from ..db import get_db
 from ..deps import require_admin
-from ..models import AiCall, AuditLog, Control, Hazard, Secret, Sm8Outbox, StoredFile, User, now
+from ..models import AiCall, AuditLog, Secret, Sm8Outbox, StoredFile, User, now
 from ..security import encrypt
-from ..services import servicem8, sms
+from ..services import ai, servicem8, sms
 from ..services.pdf import sample_pdf
 from ..services.settings_store import get_setting, set_setting
 from ..services.storage import clean_png, save_bytes
@@ -38,8 +38,13 @@ class OtherSettingsIn(BaseModel):
     author_cannot_approve_sogs: bool | None = None
     swms_review_months: int | None = None
     licence_reminder_days: list[int] | None = None
+    ai_enabled: bool | None = None
+    ai_model: str | None = None
     ai_daily_limit: int | None = None
+    ai_user_daily_limit: int | None = None
     ai_monthly_limit_usd: float | None = None
+    learning_min_jobs: int | None = None
+    learning_min_workers: int | None = None
     residual_needs_supervisor: str | None = None
     checkin_default_interval_minutes: int | None = None
 
@@ -51,6 +56,7 @@ class KeyIn(BaseModel):
 @router.get("/settings")
 def get_settings(admin: User = Depends(require_admin), db: DbSession = Depends(get_db)):
     key = db.get(Secret, servicem8.SECRET_NAME)
+    aikey = db.get(Secret, ai.SECRET_NAME)
     return {
         "letterhead": get_setting(db, "letterhead"),
         "servicem8": {"connected": bool(key), "last4": key.last4 if key else None,
@@ -58,13 +64,22 @@ def get_settings(admin: User = Depends(require_admin), db: DbSession = Depends(g
                       "last_test_ok": key.last_test_ok if key else None,
                       "last_sync": get_setting(db, "sm8_last_sync"),
                       "outbox_pending": db.scalar(select(func.count()).select_from(Sm8Outbox).where(Sm8Outbox.done_at.is_(None)))},
+        "ai": {"connected": bool(aikey), "last4": aikey.last4 if aikey else None,
+               "last_tested_at": aikey.last_tested_at.isoformat() if aikey and aikey.last_tested_at else None,
+               "last_test_ok": aikey.last_test_ok if aikey else None,
+               "models": [{"id": k, "label": v} for k, v in ai.MODEL_LABELS.items()]},
         "sms": {"configured": bool(db.get(Secret, sms.SECRET_NAME)), "sender": get_setting(db, "sms_sender")},
         "other": {"author_cannot_approve_swms": get_setting(db, "author_cannot_approve_swms"),
                   "author_cannot_approve_sogs": get_setting(db, "author_cannot_approve_sogs"),
                   "swms_review_months": get_setting(db, "swms_review_months"),
                   "licence_reminder_days": get_setting(db, "licence_reminder_days"),
+                  "ai_enabled": get_setting(db, "ai_enabled"),
+                  "ai_model": get_setting(db, "ai_model"),
                   "ai_daily_limit": get_setting(db, "ai_daily_limit"),
+                  "ai_user_daily_limit": get_setting(db, "ai_user_daily_limit"),
                   "ai_monthly_limit_usd": get_setting(db, "ai_monthly_limit_usd"),
+                  "learning_min_jobs": get_setting(db, "learning_min_jobs"),
+                  "learning_min_workers": get_setting(db, "learning_min_workers"),
                   "residual_needs_supervisor": get_setting(db, "risk")["residual_needs_supervisor"],
                   "checkin_default_interval_minutes": get_setting(db, "checkin")["default_interval_minutes"]},
     }
@@ -131,6 +146,13 @@ def put_other(body: OtherSettingsIn, request: Request, admin: User = Depends(req
         c = get_setting(db, "checkin")
         c["default_interval_minutes"] = max(15, min(240, ch.pop("checkin_default_interval_minutes")))
         set_setting(db, "checkin", c)
+    if "ai_model" in ch and ch["ai_model"] not in ai.MODEL_LABELS:
+        raise HTTPException(400, "Choose one of the listed models.")
+    for k in ("ai_daily_limit", "ai_user_daily_limit", "learning_min_jobs", "learning_min_workers"):
+        if k in ch:
+            ch[k] = max(0 if k.startswith("ai_") else 1, min(10000, int(ch[k])))
+    if "ai_monthly_limit_usd" in ch:
+        ch["ai_monthly_limit_usd"] = max(0.0, float(ch["ai_monthly_limit_usd"]))
     for k, v in ch.items():
         set_setting(db, k, v)
     audit(db, admin.id, "settings.other", "settings", None, request, changes=body.model_dump(exclude_none=True))
@@ -197,6 +219,58 @@ def sync_now(request: Request, admin: User = Depends(require_admin), db: DbSessi
     return result
 
 
+# ---------------------------------------------------------------- Claude (AI) key
+@router.put("/ai-key")
+def put_ai_key(body: KeyIn, request: Request, admin: User = Depends(require_admin), db: DbSession = Depends(get_db)):
+    key = body.api_key.strip()
+    if not key.startswith("sk-ant-") or len(key) < 20:
+        raise HTTPException(400, "That doesn't look like a Claude API key. It starts with sk-ant-.")
+    s = db.get(Secret, ai.SECRET_NAME)
+    action = "ai.key_replaced" if s else "ai.key_added"
+    if not s:
+        s = Secret(name=ai.SECRET_NAME, value_enc="", last4="")
+        db.add(s)
+    s.value_enc = encrypt(key)
+    s.last4 = key[-4:]
+    s.last_tested_at = None
+    s.last_test_ok = None
+    audit(db, admin.id, action, "secret", ai.SECRET_NAME, request, last4=key[-4:])
+    db.commit()
+    return {"connected": True, "last4": s.last4}
+
+
+@router.delete("/ai-key")
+def delete_ai_key(request: Request, admin: User = Depends(require_admin), db: DbSession = Depends(get_db)):
+    s = db.get(Secret, ai.SECRET_NAME)
+    if s:
+        db.delete(s)
+        audit(db, admin.id, "ai.key_removed", "secret", ai.SECRET_NAME, request)
+        db.commit()
+    return {"connected": False}
+
+
+class _Pong(BaseModel):
+    ok: bool
+
+
+@router.post("/ai-test")
+def test_ai_key(request: Request, admin: User = Depends(require_admin), db: DbSession = Depends(get_db)):
+    s = db.get(Secret, ai.SECRET_NAME)
+    if not s:
+        raise HTTPException(400, "Save a Claude API key first.")
+    try:
+        ai.ask(db, admin, "test", "Reply with ok true.", [{"type": "text", "text": "Connection test."}], _Pong,
+               max_tokens=1000, check_limits=False)
+        ok, msg = True, f"Connected to Claude ({get_setting(db, 'ai_model')})."
+    except ai.AiUnavailable as e:
+        ok, msg = False, str(e)
+    s.last_tested_at = now()
+    s.last_test_ok = ok
+    audit(db, admin.id, "ai.key_tested", "secret", ai.SECRET_NAME, request, ok=ok)
+    db.commit()
+    return {"ok": ok, "message": msg}
+
+
 # ---------------------------------------------------------------- server and usage
 def _level(pct: float | None) -> str:
     if pct is None:
@@ -239,6 +313,11 @@ def server(admin: User = Depends(require_admin), db: DbSession = Depends(get_db)
                    "calls_month": calls_month, "failed_month": failed_month,
                    "spend_month_usd_estimate": round(float(spend), 2),
                    "monthly_limit_usd": get_setting(db, "ai_monthly_limit_usd"),
+                   "user_daily_limit": get_setting(db, "ai_user_daily_limit"),
+                   "model": get_setting(db, "ai_model"), "enabled": get_setting(db, "ai_enabled"),
+                   "key_saved": bool(db.get(Secret, ai.SECRET_NAME)),
+                   "by_purpose": {p or "other": n for p, n in db.execute(
+                       select(AiCall.purpose, func.count()).where(AiCall.at >= month0).group_by(AiCall.purpose))},
                    "console_billing_url": "https://console.anthropic.com/settings/billing"}}
 
 
@@ -254,46 +333,6 @@ def audit_list(limit: int = 100, before_id: int | None = None, action: str | Non
     names = {u.id: u.name for u in db.scalars(select(User))}
     return [{"id": a.id, "at": a.at.isoformat(), "who": names.get(a.user_id, "system"), "action": a.action,
              "entity": a.entity, "entity_id": a.entity_id, "detail": a.detail} for a in db.scalars(q)]
-
-
-# ---------------------------------------------------------------- custom controls queue
-@router.get("/library-queue")
-def library_queue(admin: User = Depends(require_admin), db: DbSession = Depends(get_db)):
-    names = {u.id: u.name for u in db.scalars(select(User))}
-    ctl = db.scalars(select(Control).where(Control.status == "unchecked").order_by(Control.id)).all()
-    hz = db.scalars(select(Hazard).where(Hazard.status == "unchecked").order_by(Hazard.id)).all()
-    return {"controls": [{"id": c.id, "text": c.text, "hazard": c.hazard.name, "added_by": names.get(c.added_by)} for c in ctl],
-            "hazards": [{"id": h.id, "name": h.name, "added_by": names.get(h.added_by)} for h in hz]}
-
-
-class ReviewIn(BaseModel):
-    decision: str  # approve | reject
-    text: str | None = None
-    level: str | None = None
-
-
-@router.post("/library-queue/{kind}/{item_id}")
-def review_item(kind: str, item_id: int, body: ReviewIn, request: Request, admin: User = Depends(require_admin),
-                db: DbSession = Depends(get_db)):
-    model = {"control": Control, "hazard": Hazard}.get(kind)
-    if not model:
-        raise HTTPException(404, "Unknown item type.")
-    it = db.get(model, item_id)
-    if not it or it.status != "unchecked":
-        raise HTTPException(404, "Nothing to review.")
-    if body.decision not in ("approve", "reject"):
-        raise HTTPException(400, "Choose approve or reject.")
-    it.status = "approved" if body.decision == "approve" else "rejected"
-    if body.text:
-        if kind == "control":
-            it.text = body.text.strip()
-        else:
-            it.name = body.text.strip()
-    if body.level and kind == "control":
-        it.level = body.level
-    audit(db, admin.id, f"library.{kind}_{body.decision}d", kind, it.id, request)
-    db.commit()
-    return {"ok": True}
 
 
 # ---------------------------------------------------------------- SMS (Mobile Message)
