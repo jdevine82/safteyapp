@@ -177,12 +177,24 @@ sudo systemctl start b2b-safety
 
 ### After upgrading to phase 2 (SWMS)
 
-1. **Admin → Users and permissions**: turn on **Can approve SWMS** for at least two people. With
-   the "author can't approve" rule on, whoever writes a SWMS needs someone else to approve it.
+1. **Admin → Users and permissions**: turn on **Can approve SWMS** for the people who approve SWMS.
+   Authors may approve their own SWMS (your choice); switch on the "author can't approve" rule in
+   Admin → SWMS settings if you want a second person to check every SWMS.
 2. **Admin → SWMS settings**: check the risk bands and wording against your current SWMS template
    (they are placeholders), and the high-risk work categories.
 3. **Me → My licences and tickets**: each person adds their licences (or an admin adds them from
    **Admin → Licence register**). SWMS sign-on warns when a required licence is missing or expired.
+
+### After upgrading to phase 2c (SOGs and competency sign-offs)
+
+1. **Admin → Users and permissions**: turn on **Can approve SOGs** for the people who publish SOGs.
+2. **Library → SOGs**: write your SOGs (a supervisor starts a draft, an approver publishes it). In the
+   draft, tick the library controls that should say "follow this SOG"; SWMS and Take 5 then link to it.
+   Everyone gets a "SOG to read" item until they acknowledge it. Tick "Minor change" for typo fixes so
+   nobody has to read it again.
+3. **Library → Competency sign-offs**: seven starter items are loaded (five high-risk). Their questions
+   are drafts: read each item, fix anything that doesn't match how you work, then tap **Approve the
+   questions**. Workers can't take them until you do. The pass mark is 100%.
 
 ### 12. If something goes wrong
 

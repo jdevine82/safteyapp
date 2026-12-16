@@ -161,3 +161,13 @@ table.t th, table.t td { text-align: left; padding: 8px 6px; border-bottom: 1px 
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
 .chips button { min-height: 44px; padding: 0 12px; border-radius: 22px; border: 2px solid var(--line); background: var(--card); color: var(--text); font: 600 14px var(--font); cursor: pointer; }
 .chips button[aria-pressed=true] { border-color: var(--blue); background: var(--blue); color: #fff; }
+
+/* competency register grid */
+table.grid { border-collapse: collapse; min-width: 100%; }
+table.grid th, table.grid td { border: 1px solid var(--line, #d9dce6); padding: 6px; text-align: center; vertical-align: middle; }
+table.grid thead th { font-weight: 600; min-width: 72px; }
+table.grid tbody th { text-align: left; white-space: nowrap; }
+table.grid td.green { background: var(--green-bg, #e6f4ea); }
+table.grid td.amber { background: var(--amber-bg); }
+table.grid td.red { background: var(--red-bg); }
+ol.card.steps { padding-left: 34px; }

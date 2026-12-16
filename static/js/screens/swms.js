@@ -460,7 +460,7 @@ export function stepsReadHtml(v, { onHold = [] } = {}) {
     ${onHold.includes(i + 1) ? '<div class="chip amber">On hold: waiting for approval of a change</div>' : ""}
     ${s.changed && v.revision ? '<div class="chip blue">Changed in this version</div>' : ""}
     ${s.hazards.map((h) => `<div style="margin-top:10px"><div class="row"><b class="grow">${esc(h.name)}</b>${bandChip(h.rating.before, "Before ")} ${bandChip(h.rating.after, "After ")}</div>
-      <ul style="margin:6px 0">${h.controls.map((c) => `<li>${esc(c.text)} <span class="muted small">(${LEVEL_LABEL[c.level] || c.level})</span>${c.implement ? `<div class="muted small">${esc(c.implement)}</div>` : ""}${c.photo_required ? ' <span class="chip blue">Photo</span>' : ""}</li>`).join("")}</ul>
+      <ul style="margin:6px 0">${h.controls.map((c) => `<li>${esc(c.text)} <span class="muted small">(${LEVEL_LABEL[c.level] || c.level})</span>${c.implement ? `<div class="muted small">${esc(c.implement)}</div>` : ""}${c.photo_required ? ' <span class="chip blue">Photo</span>' : ""}${c.sog ? `<div class="small"><a href="#/sog/${c.sog.id}">Follow SOG: ${esc(c.sog.title)}</a></div>` : ""}</li>`).join("")}</ul>
       ${h.after_reason ? `<div class="small" style="color:var(--amber)"><b>Reason for rating:</b> ${esc(h.after_reason)}</div>` : ""}
       <div class="muted small">Responsible: ${esc(h.responsible)}. ${esc(h.monitor)}</div></div>`).join("")}</section>`).join("");
 }
@@ -476,7 +476,7 @@ function readView(v) {
     <div class="card kv"><b>Site</b><span>${esc(v.site)}</span><b>Principal contractor</b><span>${esc(v.principal_contractor || "-")}</span>
       <b>Job task</b><span>${esc(v.job_task)}</span><b>Prepared by</b><span>${esc(v.author)}</span>
       <b>Approved by</b><span>${v.approved_by ? `${esc(v.approved_by)}, ${fmtDate(v.approved_at)}` : "-"}</span>
-      <b>Review due</b><span>${v.review_due ? fmtDate(v.review_due, false) : "-"}</span></div>
+      <b>Review due</b><span>${v.review_due ? fmtDate(v.review_due, false) : "-"}</span>${v.minor ? "<b>Change</b><span>Minor (sign-ons carried over)</span>" : ""}</div>
     ${v.high_risk_categories.length ? `<div class="card"><div class="title">High-risk construction work</div><ul>${v.high_risk_categories.map((c) => `<li>${esc(c)}</li>`).join("")}</ul></div>` : ""}
     <details class="card"><summary class="title">Licences, PPE, plant and site factors</summary>
       <div class="kv" style="margin-top:8px">${Object.keys(CL_NAMES).map((k) => `<b>${CL_NAMES[k]}</b><span>${esc((v.checklists[k] || []).join(", ") || "None")}</span>`).join("")}
@@ -484,7 +484,8 @@ function readView(v) {
     <h3>Job steps</h3>${stepsReadHtml(v)}
     ${v.can.approve ? `<div class="card"><div class="title">Approve or send back</div>
       <p class="muted small">Approving locks this version and publishes it to the linked jobs. Workers on those jobs must sign it.</p>
-      <label class="f" for="dn">Note (needed if sending back)</label><textarea id="dn" style="min-height:64px"></textarea>
+      <label class="f" for="dn">Note (needed if sending back, or for a minor change)</label><textarea id="dn" style="min-height:64px"></textarea>
+      ${v.version > 1 ? `<label class="check"><input type="checkbox" id="minor"><span class="t">Minor change (typo or wording only). Earlier sign-ons carry over and nobody signs again.</span></label>` : ""}
       <div class="row" style="margin-top:8px"><button class="btn secondary grow" id="rej">Send back</button><button class="btn grow" id="appr">Approve</button></div></div>` : ""}
     <a class="btn secondary block" href="/api/swms/versions/${v.id}/pdf${jobQ ? "?job_id=" + jobQ : ""}" target="_blank" rel="noopener">PDF${jobQ ? " with this job's sign-ons" : ""}</a>
     ${v.can.revise ? `<a class="btn block" href="#/swms-revise/${v.swms_id}${jobQ ? "?job=" + jobQ : ""}">Job has changed: revise</a>` : ""}
@@ -496,7 +497,7 @@ function readView(v) {
     ${v.versions.length > 1 ? `<h3>Versions</h3><div class="row wrap">${v.versions.map((x) => `<a class="btn small ${x.id === v.id ? "" : "secondary"}" href="#/swms/v/${x.id}">v${x.version} ${STATUS[x.status] ? STATUS[x.status][1] : x.status}</a>`).join("")}</div>` : ""}` }), async (el) => {
     const appr = el.querySelector("#appr");
     if (appr) appr.onclick = async () => {
-      try { await api(`/api/swms/versions/${v.id}/approve`, { method: "POST", body: { note: el.querySelector("#dn").value } }); toast("Approved and published"); D = null; go(`#/swms/v/${v.id}`); }
+      try { await api(`/api/swms/versions/${v.id}/approve`, { method: "POST", body: { note: el.querySelector("#dn").value, minor: !!(el.querySelector("#minor") && el.querySelector("#minor").checked) } }); toast("Approved and published"); D = null; go(`#/swms/v/${v.id}`); }
       catch (e) { toast(e.message, 6000); }
     };
     const rej = el.querySelector("#rej");

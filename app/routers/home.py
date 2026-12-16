@@ -59,6 +59,28 @@ def home(user: User = Depends(current_user), db: DbSession = Depends(get_db)):
         attention.append({"kind": "red" if left <= 30 else "amber",
                           "text": f"Your {label(db, l.kind)} " + (f"expired {-left} days ago" if left < 0 else f"expires in {left} days"),
                           "url": "#/me/licences"})
+    # SOGs to read, competency
+    from .sogs import sogs_to_ack
+    from ..models import CompetencySignoff, SogVersion
+    from .competency import state_of
+    unread_sogs = sogs_to_ack(db, user)
+    if len(unread_sogs) == 1:
+        attention.append({"kind": "amber", "text": f"SOG to read: {unread_sogs[0]['title']}", "url": f"#/sog/{unread_sogs[0]['sog_id']}"})
+    elif unread_sogs:
+        attention.append({"kind": "amber", "text": f"{len(unread_sogs)} SOGs to read", "url": "#/sogs?unread=1"})
+    for so in db.scalars(select(CompetencySignoff).where(CompetencySignoff.user_id == user.id, CompetencySignoff.status == "competent")):
+        if state_of(so) == "refresher_due":
+            attention.append({"kind": "amber", "text": "Competency refresher due", "url": f"#/competency/{so.item_id}"})
+    if user.can_approve_sogs:
+        n = len([v for v in db.scalars(select(SogVersion).where(SogVersion.status == "submitted"))
+                 if not (get_setting(db, "author_cannot_approve_sogs") and v.author_id == user.id)])
+        if n:
+            attention.append({"kind": "amber", "text": f"{n} SOG{'s' if n > 1 else ''} waiting for your approval", "url": "#/sogs?status=draft"})
+    if is_super(user):
+        n = db.scalar(select(func.count()).select_from(CompetencySignoff).where(CompetencySignoff.status == "practical_due",
+                                                                                CompetencySignoff.user_id != user.id))
+        if n:
+            attention.append({"kind": "amber", "text": f"{n} competency practical check{'s' if n > 1 else ''} to do", "url": "#/competency/to-do"})
     if user.can_approve_swms:
         to_approve = db.scalars(select(SwmsVersion).where(SwmsVersion.status == "submitted")).all()
         mine_ok = [v for v in to_approve if not (get_setting(db, "author_cannot_approve_swms") and v.author_id == user.id)]

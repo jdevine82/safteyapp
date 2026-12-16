@@ -98,7 +98,7 @@ DEFAULTS: dict = {
         "driver": {"label": "Driver licence", "expires": True},
         "other": {"label": "Other", "expires": True},
     },
-    "author_cannot_approve_swms": True,
+    "author_cannot_approve_swms": False,
     "swms_review_months": 12,
     "licence_reminder_days": [60, 30],
     "guest_link_days": 14,
@@ -119,6 +119,12 @@ DEFAULTS: dict = {
     },
     "equipment_due_soon_days": 14,
     "sds_max_age_years": 5,
+    # SOGs and competency sign-offs (placeholders to confirm with the business)
+    "author_cannot_approve_sogs": False,
+    "sog_ack_statement": "I have read this SOG and will follow it. If I can't follow it on a job, I will stop and talk to my supervisor.",
+    "competency_pass_mark": 100,
+    "competency_statement": "I understand the hazards and how to use this safely.",
+    "competency_reminder_days": [30],
     "ai_daily_limit": 100,
     "ai_monthly_limit_usd": 30,
     "checkin": {

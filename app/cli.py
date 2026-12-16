@@ -27,14 +27,18 @@ def main(argv: list[str]) -> int:
         cfg.set_main_option("script_location", str(root / "migrations"))
         command.upgrade(cfg, "head")
         from .seed import seed_library
+        from .seed_competency import seed_competency
         with SessionLocal() as db:
             seed_library(db)
+            seed_competency(db)
         print("Tables ready and starter library loaded.")
         return 0
     if cmd == "seed":
         from .seed import seed_library
+        from .seed_competency import seed_competency
         with SessionLocal() as db:
             seed_library(db)
+            seed_competency(db)
         print("Starter library loaded.")
         return 0
     if cmd == "create-admin":

@@ -69,6 +69,17 @@ def library_effects(db: DbSession, control_ids) -> dict:
     return {c.id: c.effect for c in db.scalars(select(Control).where(Control.id.in_(ids)))}
 
 
+def control_sogs(db: DbSession, control_ids) -> dict:
+    """Library control id -> the published SOG it points to ("follow SOG: ...")."""
+    from ..models import Sog
+    ids = [i for i in control_ids if i]
+    if not ids:
+        return {}
+    rows = db.execute(select(Control.id, Sog.id, Sog.number, Sog.title).join(Sog, Sog.id == Control.sog_id)
+                      .where(Control.id.in_(ids), Sog.archived.is_(False), Sog.current_version_id.is_not(None))).all()
+    return {cid: {"id": sid, "number": num, "title": title} for cid, sid, num, title in rows}
+
+
 def version_control_ids(v: SwmsVersion) -> list[int]:
     return [c.control_id for s in v.steps for h in s.hazards for c in h.controls if c.control_id]
 
@@ -335,6 +346,10 @@ def job_swms_status(db: DbSession, job: Job, user: User | None = None) -> dict:
                                      SwmsSignOn.user_id == (user.id if user else -1),
                                      SwmsSignOn.version_id != cur.id)).first()
             d["resign"] = bool(prev) and not d["i_signed"]
+            if user and user.role in ("supervisor", "admin"):
+                from ..routers.competency import missing_for
+                sog_ids = {x["id"] for x in control_sogs(db, version_control_ids(cur)).values()}
+                d["competency_warnings"] = missing_for(db, crew_ids, sog_ids)
         items.append(d)
     approved = [i for i in items if i["approved"]]
     ready = bool(approved) and all(i["all_signed"] and not i["blocked_by_photos"] for i in approved)
