@@ -58,8 +58,15 @@ the database address in step 7). Replace `CHOOSE_A_DB_PASSWORD` with it here and
 
 ```bash
 sudo -u postgres psql -c "CREATE USER b2b WITH PASSWORD 'CHOOSE_A_DB_PASSWORD';"
-sudo -u postgres psql -c "CREATE DATABASE b2b OWNER b2b;"
+sudo -u postgres psql -c "CREATE DATABASE b2b OWNER b2b ENCODING 'UTF8' LOCALE 'C.UTF-8' TEMPLATE template0;"
 ```
+
+The `ENCODING 'UTF8'` part matters: on a server without a language setting Postgres otherwise
+makes a `SQL_ASCII` database, and the app then fails with
+`TypeError: cannot use a string pattern on a bytes-like object`. Check with
+`sudo -u postgres psql -l` (the b2b row should say UTF8). To fix an empty database made the
+old way, drop it and run the CREATE DATABASE line above again:
+`sudo -u postgres psql -c "DROP DATABASE b2b;"`
 
 If you get `password authentication failed for user "b2b"` later, set the password again with
 `sudo -u postgres psql -c "ALTER USER b2b WITH PASSWORD 'CHOOSE_A_DB_PASSWORD';"` and make sure
