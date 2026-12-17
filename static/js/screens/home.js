@@ -39,6 +39,7 @@ route("/", async () => {
       <button class="btn" type="submit">${state.online ? "Show me what I need" : "Pick the task (offline)"}</button>
     </form>
     <a class="btn big" href="#/take5/new">Start Take 5</a>
+    ${state.online ? `<a class="btn secondary block" href="#/take5/photo">${icons.camera} Start Take 5 from a photo</a>` : ""}
     <a class="btn secondary block" href="#/incident/new/near_miss" ${state.online ? "" : 'aria-disabled="true"'}>Report a near miss</a>
     ${q.length ? `<a class="card link amber" href="#/queue"><div class="title">${q.length} waiting to upload</div><div class="muted">Saved on this phone. Uploads when you have signal.</div></a>` : ""}
     <h3>Today's jobs</h3>

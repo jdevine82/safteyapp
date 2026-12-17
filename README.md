@@ -65,4 +65,10 @@ library entries, not code.
   a past Take 5 as a starting point, supervisor pins and blocks.
 - Admin: encrypted Claude key, model choice, per-person, daily and monthly limits, cost estimate, and
   a fuller library review queue (merge, habits to standardise, stale items, incident links, measures).
+- Photo-first Take 5 ("Start Take 5 from a photo"): the AI suggests the task and pre-ticks the hazards
+  and controls it sees, labelled AI suggestion; the worker unticks what's wrong. (Changes the spec's
+  "nothing pre-ticked" rule, at the owner's request, for this flow only.)
+- ServiceM8 job queues: each worker's queue is matched to them (by name, fixable in Admin). Jobs and the
+  Take 5 picker show the worker's bookings and queue first, then search every open job. Picking a job
+  from search adds the worker to its crew in the app.
 

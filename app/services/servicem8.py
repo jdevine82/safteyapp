@@ -95,8 +95,55 @@ def _parse_dt(s: str | None) -> datetime | None:
         return None
 
 
+OPEN_STATUS = "Work Order"
+
+
+def _norm(s: str | None) -> str:
+    return " ".join((s or "").lower().replace("'s", "").replace("queue", "").split())
+
+
+def match_queues(db: DbSession, queues: list[dict], users_by_staff: dict | None = None) -> dict[str, int | None]:
+    """Work out whose queue each ServiceM8 queue is.
+
+    Admin's choices (setting sm8_queue_users) win. Otherwise match the queue name to a person's
+    full name or first name (only when that first name is unique among active users)."""
+    from .settings_store import get_setting
+    chosen = get_setting(db, "sm8_queue_users") or {}
+    users = [u for u in db.scalars(select(User)) if u.active]
+    by_full = {_norm(u.name): u.id for u in users}
+    firsts: dict[str, list[int]] = {}
+    for u in users:
+        f = _norm(u.name).split(" ")[0] if u.name else ""
+        if f:
+            firsts.setdefault(f, []).append(u.id)
+    out = {}
+    for q in queues:
+        qu = q["uuid"]
+        if qu in chosen:
+            out[qu] = chosen[qu]
+            continue
+        n = _norm(q.get("name"))
+        uid = by_full.get(n)
+        if uid is None and n:
+            ids = firsts.get(n) or firsts.get(n.split(" ")[0])
+            uid = ids[0] if ids and len(ids) == 1 else None
+        out[qu] = uid
+    return out
+
+
+def apply_queue_users(db: DbSession) -> None:
+    """Recompute queue owners on stored jobs after Admin changes the queue list."""
+    from .settings_store import get_setting
+    queues = get_setting(db, "sm8_queues") or []
+    owners = match_queues(db, queues)
+    for job in db.scalars(select(Job).where(Job.queue_uuid.is_not(None))):
+        job.queue_user_id = owners.get(job.queue_uuid)
+
+
 def sync(db: DbSession, client: Sm8 | None = None, days_back: int = 1, days_ahead: int = 14) -> dict:
-    """Pull scheduled jobs (yesterday to two weeks out), their clients and staff allocations."""
+    """Pull every open job (status Work Order), each worker's queue, scheduled bookings
+    (yesterday to two weeks out), clients and staff allocations."""
+    from .settings_store import set_setting
     own = client is None
     if own:
         key = get_key(db)
@@ -118,37 +165,57 @@ def sync(db: DbSession, client: Sm8 | None = None, days_back: int = 1, days_ahea
                 u.sm8_staff_uuid = su
         users_by_staff = {u.sm8_staff_uuid: u for u in users_by_email.values() if u.sm8_staff_uuid}
 
-        job_uuids = sorted({a["job_uuid"] for a in acts if a.get("job_uuid")})
-        jobs_raw = {}
-        for ju in job_uuids:
-            r = client._get(f"/job/{ju}.json")
-            jobs_raw[ju] = r.json()
+        # job queues (one per worker at Border to Border)
+        try:
+            queues = [{"uuid": q["uuid"], "name": q.get("name") or "Queue"}
+                      for q in client.list("queue") if str(q.get("active", 1)) != "0" and q.get("uuid")]
+        except Sm8Error as e:
+            log.warning("queues: %s", e)
+            queues = []
+        queues.sort(key=lambda q: q["name"].lower())
+        set_setting(db, "sm8_queues", queues)
+        db.flush()
+        owners = match_queues(db, queues)
+
+        # every open job, plus any booked job that isn't open (e.g. a quote with a site visit)
+        jobs_raw = {j["uuid"]: j for j in client.list("job", f"active eq 1 and status eq '{OPEN_STATUS}'") if j.get("uuid")}
+        open_uuids = set(jobs_raw)
+        for ju in sorted({a["job_uuid"] for a in acts if a.get("job_uuid")} - open_uuids):
+            jobs_raw[ju] = client._get(f"/job/{ju}.json").json()
+
         company_uuids = {j.get("company_uuid") for j in jobs_raw.values() if j.get("company_uuid")}
-        companies = {}
-        for cu in company_uuids:
+        companies = {c["uuid"]: c for c in client.list("company", "active eq 1") if c.get("uuid") in company_uuids}
+        for cu in company_uuids - companies.keys():
             try:
                 companies[cu] = client._get(f"/company/{cu}.json").json()
             except Sm8Error as e:
                 log.warning("company %s: %s", cu, e)
+        clients = {c.sm8_uuid: c for c in db.scalars(select(Client).where(Client.sm8_uuid.is_not(None)))}
+        existing = {j.sm8_uuid: j for j in db.scalars(select(Job).where(Job.sm8_uuid.is_not(None)))}
+        today = datetime.now(SYD).strftime("%Y-%m-%d")
 
-        n_jobs = 0
+        n_jobs = n_queued = 0
+        seen = set()
         for ju, j in jobs_raw.items():
             if str(j.get("active", 1)) == "0":
                 continue
+            seen.add(ju)
             cl = None
             cu = j.get("company_uuid")
             if cu and cu in companies:
-                cl = db.scalar(select(Client).where(Client.sm8_uuid == cu))
+                cl = clients.get(cu)
                 if not cl:
                     cl = Client(sm8_uuid=cu, name=companies[cu].get("name") or "Client")
                     db.add(cl)
                     db.flush()
+                    clients[cu] = cl
                 else:
                     cl.name = companies[cu].get("name") or cl.name
-            job = db.scalar(select(Job).where(Job.sm8_uuid == ju))
+            job = existing.get(ju)
             if not job:
                 job = Job(sm8_uuid=ju)
                 db.add(job)
+                existing[ju] = job
             desc = j.get("job_description") or ""
             job.job_number = str(j.get("generated_job_id") or "")
             job.client_id = cl.id if cl else None
@@ -158,20 +225,40 @@ def sync(db: DbSession, client: Sm8 | None = None, days_back: int = 1, days_ahea
             job.status = j.get("status") or job.status
             starts = [_parse_dt(a.get("start_date")) for a in acts if a.get("job_uuid") == ju]
             starts = [s for s in starts if s]
-            job.scheduled_start = min(starts) if starts else job.scheduled_start
+            job.scheduled_start = min(starts) if starts else (job.scheduled_start if ju not in open_uuids else None)
+            # queue: ignore an expired queue entry
+            qu = j.get("queue_uuid") or None
+            exp = j.get("queue_expiry_date") or ""
+            if qu and exp and not exp.startswith("0000") and exp[:10] < today:
+                qu = None
+            job.queue_uuid = qu
+            owner = owners.get(qu) if qu else None
+            if qu and owner is None and j.get("queue_assigned_staff_uuid") in users_by_staff:
+                owner = users_by_staff[j["queue_assigned_staff_uuid"]].id
+            job.queue_user_id = owner
+            n_queued += 1 if owner else 0
             job.synced_at = now()
             db.flush()
-            # allocations from scheduled activities
+            # allocations from scheduled activities; people who joined in the app stay on
             want = {users_by_staff[a["staff_uuid"]].id for a in acts
                     if a.get("job_uuid") == ju and a.get("staff_uuid") in users_by_staff}
             have = {al.user_id: al for al in job.allocations}
             for uid in want - have.keys():
-                job.allocations.append(JobAllocation(user_id=uid))
+                job.allocations.append(JobAllocation(user_id=uid, source="sm8"))
             for uid in have.keys() - want:
-                job.allocations.remove(have[uid])
+                if have[uid].source == "sm8":
+                    job.allocations.remove(have[uid])
             n_jobs += 1
+        # jobs we hold that are no longer open in ServiceM8: drop them from queues and search
+        for ju, job in existing.items():
+            if ju not in seen and (job.status == OPEN_STATUS or job.queue_uuid):
+                if job.status == OPEN_STATUS:
+                    job.status = "Closed"
+                job.queue_uuid = None
+                job.queue_user_id = None
         db.commit()
-        return {"ok": True, "jobs": n_jobs, "staff_matched": len(users_by_staff)}
+        return {"ok": True, "jobs": n_jobs, "open_jobs": len(open_uuids), "queued_jobs": n_queued,
+                "queues": len(queues), "staff_matched": len(users_by_staff)}
     except (Sm8Error, httpx.HTTPError) as e:
         db.rollback()
         return {"ok": False, "error": str(e)}

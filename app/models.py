@@ -175,6 +175,9 @@ class Job(Base):
     emergency_contact: Mapped[str | None] = mapped_column(String(200))
     stop_work: Mapped[bool] = mapped_column(Boolean, default=False)
     stop_work_reason: Mapped[str | None] = mapped_column(Text)
+    # ServiceM8 job queue the job sits in, and the app user whose queue it is (see Admin, ServiceM8 queues)
+    queue_uuid: Mapped[str | None] = mapped_column(String(64), index=True)
+    queue_user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), index=True)
     synced_at: Mapped[datetime | None] = mapped_column(TS)
     client: Mapped[Client | None] = relationship()
     task_type: Mapped["TaskType | None"] = relationship()
@@ -188,6 +191,7 @@ class JobAllocation(Base):
     job_id: Mapped[int] = mapped_column(ForeignKey("jobs.id", ondelete="CASCADE"), index=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), index=True)
     sm8_uuid: Mapped[str | None] = mapped_column(String(64))
+    source: Mapped[str] = mapped_column(String(10), default="sm8")  # sm8 | joined (picked from search) | manual
 
 
 class Sm8Outbox(Base):

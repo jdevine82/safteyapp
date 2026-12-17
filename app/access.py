@@ -12,6 +12,8 @@ def is_super(u: User) -> bool:
 def can_see_job(db: DbSession, user: User, job: Job) -> bool:
     if is_super(user):
         return True
+    if job.queue_user_id == user.id:
+        return True
     return db.scalar(select(JobAllocation.id).where(JobAllocation.job_id == job.id,
                                                     JobAllocation.user_id == user.id)) is not None
 

@@ -90,7 +90,7 @@ p { margin: 6px 0; }
 
 /* forms */
 label.f { display: block; font-weight: 600; margin: 6px 0 4px; }
-input[type=text], input[type=email], input[type=password], input[type=tel], input[type=number], input[type=date], input[type=datetime-local], select, textarea {
+input[type=text], input[type=search], input[type=email], input[type=password], input[type=tel], input[type=number], input[type=date], input[type=datetime-local], select, textarea {
   width: 100%; min-height: var(--tap); border-radius: 10px; border: 1.5px solid #B9C1D6; background: var(--card); color: var(--text); font: 17px var(--font); padding: 10px 12px; }
 textarea { min-height: 96px; resize: vertical; }
 input:focus, textarea:focus, select:focus, .btn:focus-visible, .check:focus-within { outline: 3px solid var(--light-blue); outline-offset: 1px; }

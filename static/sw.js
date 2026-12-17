@@ -1,5 +1,5 @@
 // Service worker: caches the app shell so the Take 5 opens with no signal, and shows push notifications.
-const VERSION = "b2b-v7";
+const VERSION = "b2b-v9";
 const SHELL = [
   "/", "/static/css/app.css", "/static/manifest.webmanifest", "/static/icons/icon-192.png",
   "/static/js/app.js", "/static/js/core.js", "/static/js/api.js", "/static/js/idb.js", "/static/js/ui.js", "/static/js/sync.js",

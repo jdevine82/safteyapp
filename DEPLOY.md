@@ -252,7 +252,8 @@ Copy the last 30 lines or so into the chat.
 4. **Admin → Server and usage** shows calls today, calls this month by use, failed calls and the
    estimated spend. The real bill is in the Claude Console.
 5. What workers see: on the Take 5 hazards step, **Suggest from photo** reads the work-area photo
-   (location data removed first) and lists hazards labelled **AI suggestion**. Nothing is pre-ticked.
+   (location data removed first) and lists hazards labelled **AI suggestion**. Nothing is pre-ticked
+   there (the separate photo-first Take 5 does pre-tick, see below).
    The home-screen box gives the usual rule-based cards straight away, then extra AI considerations
    and up to two quick questions. With no signal the box becomes a task picker.
 6. Learning: suggestions are ranked by how often and how recently similar jobs used them, and the
@@ -262,6 +263,22 @@ Copy the last 30 lines or so into the chat.
    items and items linked to incidents, and shows how often suggestions are accepted.
 7. Before using it on real jobs, read Anthropic's current terms on how long API requests (including
    site photos) are kept, and confirm that suits the business.
+
+### After upgrading to the photo-first Take 5 and ServiceM8 queues
+
+1. Update and migrate as usual (step 11a: back up first, then `git pull`, `pip install -r requirements.txt`,
+   then `python -m app.cli init-db`), and restart the service.
+2. **Admin → Company and connections → ServiceM8 → Sync jobs now.** The sync now pulls every open job
+   (status Work Order), the job queues, and bookings from yesterday to two weeks out. The first sync can
+   take a minute or two with a lot of open jobs.
+3. Under **Job queues** in the same section, check each queue is matched to the right person. Queues are
+   matched by name (a queue called "Sam" or "Sam Smith" goes to Sam). Pick the right person for any that
+   are wrong, or "Nobody" for shared queues. Your choice sticks through later syncs.
+4. What workers see: **Jobs** opens on **My jobs** (booked for them, then their queue), with a search box
+   for any open job. Opening a job that isn't theirs adds them to its crew in the app only, not in
+   ServiceM8. The Take 5 job picker shows today's bookings, then **Your queue**, then **Find another job**.
+5. Home screen: **Start Take 5 from a photo**. The AI suggests the task and ticks the hazards and controls
+   it sees; the worker unticks anything wrong. Needs signal; offline, use the normal Take 5.
 
 ### Limits of a plain-HTTP dev server
 
