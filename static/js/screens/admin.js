@@ -146,8 +146,8 @@ route("/admin/company", async () => {
       <label class="f" for="rns">Residual risk that needs a supervisor</label>
       <select id="rns"><option value="high" ${o.residual_needs_supervisor === "high" ? "selected" : ""}>High</option><option value="medium" ${o.residual_needs_supervisor === "medium" ? "selected" : ""}>Medium or high</option></select>
       <label class="f" for="civ">Default check-in interval (minutes, 10 to 240)</label><input id="civ" type="number" value="${o.checkin_default_interval_minutes}">
-      <label class="f" for="cgr">Grace after a check-in is due before it counts as missed (minutes, 1 to 60)</label><input id="cgr" type="number" min="1" max="60" value="${o.checkin_grace_minutes}">
-      <label class="f" for="clw">Wait between alert steps: app alert, then SMS, then call (minutes, 1 to 30)</label><input id="clw" type="number" min="1" max="30" value="${o.checkin_layer_wait_minutes}">
+      <label class="f" for="cgr">Grace after a check-in is due before supervisors are alerted (minutes, 1 to 60)</label><input id="cgr" type="number" min="1" max="60" value="${o.checkin_grace_minutes}">
+      <label class="f" for="clw">Wait between alert steps: supervisors, then all staff by SMS (minutes, 1 to 30)</label><input id="clw" type="number" min="1" max="30" value="${o.checkin_layer_wait_minutes}">
       <label class="f" for="srm">SWMS review period (months)</label><input id="srm" type="number" value="${o.swms_review_months}">
       <button class="btn block" id="saveother" style="margin-top:8px">Save</button></section>
     <section class="card"><h3 style="margin-top:0">AI suggestions (Claude)</h3>

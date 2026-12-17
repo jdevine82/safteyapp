@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 from sqlalchemy import select
 
 from ..db import SessionLocal
-from ..models import CheckIn, CorrectiveAction, Incident, JobAllocation, User, now
+from ..models import CheckIn, CorrectiveAction, Incident, User, now
 from . import servicem8
 from .notify import notify, send_call
 from .settings_store import get_setting, set_setting
@@ -22,20 +22,24 @@ TICK_SECONDS = 30
 SYD = ZoneInfo("Australia/Sydney")
 
 
-def _on_shift(db, c: CheckIn) -> list[User]:
-    """Supervisors, admins, the crew on the same job, and anyone with a job today."""
-    from ..routers.jobs import day_bounds
-    from ..models import Job
-    d0, d1 = day_bounds()
+def _supervisors(db, c: CheckIn) -> list[User]:
+    """First alert step: supervisors and admins (not the worker who missed the check-in)."""
     users = set(db.scalars(select(User).where(User.role.in_(["supervisor", "admin"]), User.active.is_(True))))
-    users |= set(db.scalars(select(User).join(JobAllocation, JobAllocation.user_id == User.id)
-                            .join(Job, Job.id == JobAllocation.job_id)
-                            .where(Job.scheduled_start >= d0, Job.scheduled_start < d1, User.active.is_(True))))
     users.discard(c.user)
     return list(users)
 
 
+def _everyone(db) -> list[User]:
+    """Second alert step: all active staff, including the worker who missed the check-in."""
+    return list(db.scalars(select(User).where(User.active.is_(True))))
+
+
 def check_lone_workers(db) -> None:
+    """Missed check-in steps (Jason, 17 Dec 2026: supervisors first, then everyone):
+    1. at due time + grace: app alert and SMS to supervisors and admins;
+    2. after the wait: app alert and SMS to all staff, the worker included;
+    3. after another wait: phone-call layer (no voice provider yet).
+    "I'm on it" from anyone, or the worker's I am OK, stops the steps."""
     cfg = get_setting(db, "checkin")
     grace = timedelta(minutes=cfg["grace_minutes"])
     wait = timedelta(minutes=cfg["layer_wait_minutes"])
@@ -45,25 +49,34 @@ def check_lone_workers(db) -> None:
         if t >= c.next_due_at and c.reminder_sent_for != c.next_due_at and c.alert_state == "none":
             notify(db, [c.user], "Are you OK?", "Tap I am OK to check in.", url=f"/#/job/{c.job_id or ''}", urgent=True)
             c.reminder_sent_for = c.next_due_at
+        where = f"{c.job.title}, {c.job.address}" if c.job else "no job set"
+        text = (f"B2B Safety: {c.user.name} MISSED A CHECK-IN"
+                + (f" at {c.job.address}" if c.job else "") + ". Open the app and tap I'm on it.")
         if c.alert_state == "none" and t >= c.next_due_at + grace:
             c.alert_state, c.alert_started_at, c.alert_layer, c.alert_layer_at = "alerting", t, 1, t
-            where = f"{c.job.title}, {c.job.address}" if c.job else "no job set"
             pos = f" Last position {c.last_lat:.5f}, {c.last_lng:.5f}." if c.last_lat is not None else " No position."
-            notify(db, _on_shift(db, c), f"MISSED CHECK-IN: {c.user.name}",
+            sups = _supervisors(db, c)
+            notify(db, sups, f"MISSED CHECK-IN: {c.user.name}",
                    f"{where}. Last check-in {c.last_checkin_at.astimezone(SYD):%-I:%M %p}.{pos} "
                    "Tap I'm on it when you are handling this.", url="/#/checkins", urgent=True)
-            log.warning("missed check-in %s user %s", c.id, c.user_id)
+            r = send_sms(db, [u.phone for u in sups if u.phone], text, ref=f"checkin-{c.id}")
+            log.warning("missed check-in %s user %s; SMS to supervisors: %s", c.id, c.user_id, r)
         elif c.alert_state == "alerting" and t - c.alert_layer_at >= wait and c.alert_layer < 3:
             c.alert_layer += 1
             c.alert_layer_at = t
-            group = _on_shift(db, c)
-            text = (f"B2B Safety: {c.user.name} MISSED A CHECK-IN"
-                    + (f" at {c.job.address}" if c.job else "") + ". Open the app and tap I'm on it.")
             if c.alert_layer == 2:
-                r = send_sms(db, [u.phone for u in group if u.phone], text, ref=f"checkin-{c.id}")
-                log.warning("check-in %s SMS layer: %s", c.id, r)
+                sup_ids = {u.id for u in _supervisors(db, c)}
+                rest = [u for u in _everyone(db) if u.id not in sup_ids and u.id != c.user_id]
+                notify(db, rest, f"MISSED CHECK-IN: {c.user.name}", f"{where}. Tap I'm on it if you are handling this.",
+                       url="/#/checkins", urgent=True)
+                r = send_sms(db, [u.phone for u in rest if u.phone], text, ref=f"checkin-{c.id}-all")
+                log.warning("check-in %s SMS to everyone: %s", c.id, r)
+                if c.user.phone:
+                    r2 = send_sms(db, [c.user.phone], "B2B Safety: you missed your check-in and the team has been "
+                                  "alerted. Open the app and tap I am OK.", ref=f"checkin-{c.id}-worker")
+                    log.warning("check-in %s SMS to worker: %s", c.id, r2)
             else:
-                send_call([u.phone for u in group if u.phone], text)
+                send_call([u.phone for u in _supervisors(db, c) if u.phone], text)
     db.commit()
 
 
