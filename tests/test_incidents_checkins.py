@@ -168,3 +168,17 @@ def test_grace_and_wait_settings_and_sydney_time(api, db):
     n = db.query(Notification).filter(Notification.title.like("MISSED CHECK-IN%")).first()
     want = last.astimezone(ZoneInfo("Australia/Sydney")).strftime("%-I:%M %p")
     assert f"Last check-in {want}." in n.body and "UTC" not in n.body
+
+
+def test_sms_test_button_to_any_number(api, db, monkeypatch):
+    from app.routers import admin as admin_router
+    sent = []
+    monkeypatch.setattr(admin_router.sms, "send_sms", lambda db, phones, text, ref=None: sent.append(phones) or {"ok": True, "sent": 1})
+    make_user(db, "boss@b2b.test", role="admin", name="Boss")
+    api.login("boss@b2b.test", mfa_db=db)
+    r = api.post("/api/admin/sms-test", json={})
+    assert r.status_code == 400 and "Type a mobile" in r.json()["detail"]
+    assert api.post("/api/admin/sms-test", json={"phone": "12345"}).status_code == 400
+    r = api.post("/api/admin/sms-test", json={"phone": "0412 345 678"})
+    assert r.status_code == 200 and r.json()["ok"] and sent == [["0412345678"]]
+    assert api.post("/api/admin/sms-test", json={"phone": "+61412345678"}).status_code == 200

@@ -58,7 +58,11 @@ function draw() {
 // Called after each screen render and every 15 seconds. Re-reads the server every minute,
 // so a timer started or stopped on another screen (or phone) shows up.
 export async function refreshCheckinBar(force = false) {
-  if (!state.me) { ci = null; draw(); return; }
+  // not signed in, or signed in but still on the authenticator step: don't ask the server
+  // (a 401 would send the app back to the sign-in screen and redraw it every second)
+  if (!state.me || (state.session && state.session.mfa_required) || /^#\/(login|mfa|setup)/.test(location.hash || "")) {
+    ci = null; fetchedAt = 0; draw(); return;
+  }
   if (state.online && (force || Date.now() - fetchedAt > 60000)) {
     try { ci = await api("/api/checkins/mine"); fetchedAt = Date.now(); idb.set("kv", "checkin", ci); }
     catch (_) { /* keep what we had */ }
@@ -66,5 +70,5 @@ export async function refreshCheckinBar(force = false) {
     ci = (await idb.get("kv", "checkin")) || null;
   }
   draw();
-  if (!ticker) ticker = setInterval(() => { draw(); if (Date.now() - fetchedAt > 60000) refreshCheckinBar(); }, 1000);
+  if (!ticker) ticker = setInterval(() => { draw(); if (ci && Date.now() - fetchedAt > 60000) refreshCheckinBar(); }, 1000);
 }

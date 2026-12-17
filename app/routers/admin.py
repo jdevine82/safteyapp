@@ -1,5 +1,6 @@
 """Admin: company settings, ServiceM8 key, server and usage page, audit log, library queue."""
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -417,12 +418,20 @@ def delete_sms(request: Request, admin: User = Depends(require_admin), db: DbSes
     return {"configured": False}
 
 
+class SmsTestIn(BaseModel):
+    phone: str | None = None  # defaults to the admin's own mobile
+
+
 @router.post("/sms-test")
-def test_sms(request: Request, admin: User = Depends(require_admin), db: DbSession = Depends(get_db)):
-    if not admin.phone:
-        raise HTTPException(400, "Add your mobile number to your user first.")
-    r = sms.send_sms(db, [admin.phone], "Test from Border to Border Safety. SMS alerts are working.", ref="test")
-    audit(db, admin.id, "sms.test", None, None, request, ok=r.get("ok"))
+def test_sms(request: Request, body: SmsTestIn | None = None, admin: User = Depends(require_admin),
+             db: DbSession = Depends(get_db)):
+    phone = re.sub(r"[\s()-]", "", (body.phone if body and body.phone else admin.phone) or "")
+    if not phone:
+        raise HTTPException(400, "Type a mobile number to send the test to.")
+    if not re.fullmatch(r"(\+?61|0)4\d{8}", phone):
+        raise HTTPException(400, "That doesn't look like an Australian mobile number (04xx xxx xxx).")
+    r = sms.send_sms(db, [phone], "Test from Border to Border Safety. SMS alerts are working.", ref="test")
+    audit(db, admin.id, "sms.test", None, None, request, ok=r.get("ok"), to_last3=phone[-3:])
     db.commit()
     return r
 
