@@ -144,3 +144,27 @@ def test_my_checkin_for_floating_bar_and_ten_minutes(api, db):
     api.post(f"/api/checkins/{mine['id']}/ok", json={})
     api.post(f"/api/checkins/{mine['id']}/end")
     assert api.get("/api/checkins/mine").json() is None
+
+
+def test_grace_and_wait_settings_and_sydney_time(api, db):
+    from zoneinfo import ZoneInfo
+    from app.models import Notification
+    make_user(db, "boss@b2b.test", role="admin", name="Boss")
+    sam = make_user(db, "sam@b2b.test")
+    api.login("boss@b2b.test", mfa_db=db)
+    o = api.get("/api/admin/settings").json()["other"]
+    assert o["checkin_grace_minutes"] == 5 and o["checkin_layer_wait_minutes"] == 2
+    o = api.put("/api/admin/other-settings", json={"checkin_grace_minutes": 3, "checkin_layer_wait_minutes": 99}).json()
+    assert o["checkin_grace_minutes"] == 3 and o["checkin_layer_wait_minutes"] == 30
+    # 4 minutes past due: missed with a 3-minute grace
+    last = now() - timedelta(minutes=14)
+    c = CheckIn(user_id=sam.id, interval_minutes=10, next_due_at=now() - timedelta(minutes=4), last_checkin_at=last)
+    db.add(c)
+    db.commit()
+    with __import__("app.db", fromlist=["SessionLocal"]).SessionLocal() as s:
+        background.check_lone_workers(s)
+    db.expire_all()
+    assert db.get(CheckIn, c.id).alert_state == "alerting"
+    n = db.query(Notification).filter(Notification.title.like("MISSED CHECK-IN%")).first()
+    want = last.astimezone(ZoneInfo("Australia/Sydney")).strftime("%-I:%M %p")
+    assert f"Last check-in {want}." in n.body and "UTC" not in n.body

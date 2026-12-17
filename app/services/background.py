@@ -5,7 +5,8 @@ database each pass, so nothing is lost when the server restarts.
 """
 import asyncio
 import logging
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 
 from sqlalchemy import select
 
@@ -18,6 +19,7 @@ from .sms import send_sms
 
 log = logging.getLogger("background")
 TICK_SECONDS = 30
+SYD = ZoneInfo("Australia/Sydney")
 
 
 def _on_shift(db, c: CheckIn) -> list[User]:
@@ -48,7 +50,7 @@ def check_lone_workers(db) -> None:
             where = f"{c.job.title}, {c.job.address}" if c.job else "no job set"
             pos = f" Last position {c.last_lat:.5f}, {c.last_lng:.5f}." if c.last_lat is not None else " No position."
             notify(db, _on_shift(db, c), f"MISSED CHECK-IN: {c.user.name}",
-                   f"{where}. Last check-in {c.last_checkin_at.astimezone(timezone.utc):%H:%M} UTC.{pos} "
+                   f"{where}. Last check-in {c.last_checkin_at.astimezone(SYD):%-I:%M %p}.{pos} "
                    "Tap I'm on it when you are handling this.", url="/#/checkins", urgent=True)
             log.warning("missed check-in %s user %s", c.id, c.user_id)
         elif c.alert_state == "alerting" and t - c.alert_layer_at >= wait and c.alert_layer < 3:
