@@ -59,6 +59,10 @@ def needs(task: TaskType | None, has_swms: bool = False) -> dict:
     if task and task.high_risk:
         out["swms_required"] = True
         out["reasons"].append(f"{task.name} is high-risk construction work, so a SWMS is required.")
+    elif task and task.needs_roof_screens:
+        out["swms_required"] = True
+        out["reasons"].append(f"{task.name} involves a roof or a fall of more than 2 m, so a SWMS with a "
+                              "working at heights plan is required.")
     if has_swms:
         out["take5"] = False
         out["swms_required"] = False

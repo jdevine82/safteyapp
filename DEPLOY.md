@@ -210,6 +210,26 @@ sudo systemctl start b2b-safety
    their own), and it is closed when the work is finished. Open permits show on the dashboard.
 5. The supervisor dashboard is under **Me → Dashboard**. Each job has a **Job pack PDF** button.
 
+### After upgrading to phase 2 roof screens (working at heights)
+
+1. **Library → Competency sign-offs**: a new high-risk item, **Rescue from height**, is loaded with
+   draft questions. Approve the questions, then sign off at least one person per crew (quiz plus the
+   practical check). Any SWMS that uses a harness needs a named rescuer with a current sign-off.
+2. **Licences**: everyone who goes on a roof needs a **Working at heights certificate** on file. A
+   missing certificate blocks that person's SWMS sign-on.
+3. **Registers → Equipment**: add your harnesses and lanyards (kind "Harness or lanyard") and portable
+   roof anchors, with their inspection dates. Out-of-date gear can't be picked in a SWMS.
+4. How it works: a SWMS for a roof task type (or one that ticks "fall of more than 2 metres") gets a
+   **Working at heights** section with four parts: roof details and photos, the roof plan (tap markers
+   on a roof photo, a satellite screenshot or a photo of a hand-drawn plan), fall prevention and
+   anchors, and the rescue plan with the roof surface check. It can't be submitted until each part is
+   complete. When a harness is used, the approver must tick that they reviewed the roof plan.
+5. On the job: each anchor needs a photo before roof work starts, nobody works alone in a harness, the
+   rescuer must be on the crew, and guests photograph their certificate on the sign-on link for a
+   supervisor to check.
+6. Placeholders to confirm: anchor minimums of 12 kN (restraint) and 15 kN (fall arrest) per person,
+   and existing anchors inspected within 12 months.
+
 ### 12. If something goes wrong
 
 ```bash

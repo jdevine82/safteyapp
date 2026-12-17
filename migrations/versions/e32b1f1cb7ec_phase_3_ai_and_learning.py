@@ -1,7 +1,7 @@
 """phase 3: AI suggestions and learning from past use
 
 Revision ID: e32b1f1cb7ec
-Revises: 7c7a24fd560c
+Revises: ddad6428e20f
 Create Date: 2026-12-16 20:32:41.636206
 
 """
@@ -13,7 +13,7 @@ import sqlalchemy as sa
 
 # revision identifiers, used by Alembic.
 revision: str = 'e32b1f1cb7ec'
-down_revision: Union[str, Sequence[str], None] = '7c7a24fd560c'
+down_revision: Union[str, Sequence[str], None] = 'ddad6428e20f'
 branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 

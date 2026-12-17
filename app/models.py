@@ -564,6 +564,8 @@ class SwmsVersion(Base):
     minor: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     letterhead: Mapped[dict] = mapped_column(JSON, default=dict)  # snapshot at approval
     pdf_file_id: Mapped[str | None] = mapped_column(ForeignKey("files.id"))
+    # Working at heights section (roof details and plan, fall controls, anchors, rescue plan); see services/roof.py
+    roof: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
     swms: Mapped[Swms] = relationship(foreign_keys=[swms_id])
     author: Mapped[User] = relationship(foreign_keys=[author_id])
     steps: Mapped[list["SwmsStep"]] = relationship(cascade="all, delete-orphan", order_by="SwmsStep.sort")
@@ -642,6 +644,10 @@ class SwmsSignOn(Base):
     licence_warnings: Mapped[list] = mapped_column(JSON, default=list)
     signature_id: Mapped[int] = mapped_column(ForeignKey("signatures.id"))
     signed_at: Mapped[datetime] = mapped_column(TS, default=now)
+    # guests on a roof job upload their working at heights certificate; a supervisor checks it
+    cert_file_id: Mapped[str | None] = mapped_column(ForeignKey("files.id"))
+    cert_checked_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    cert_checked_at: Mapped[datetime | None] = mapped_column(TS)
 
 
 class SwmsGuestLink(Base):
