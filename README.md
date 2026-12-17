@@ -18,7 +18,7 @@ The specification and mockups live in the project's Claude Doc and design canvas
 - Take 5 in six steps, working offline: job and task, photo, hazards, controls (strongest first,
   photo evidence now or "later today"), go or stop, finger signatures. Stop or high risk waits for
   a supervisor; apprentices need a supervisor co-sign. PDF on letterhead.
-- Home screen "What are you about to do?" box using keyword matching (AI comes in phase 3).
+- Home screen "What are you about to do?" box using keyword matching (phase 3 adds AI and learned phrases).
 - Job screen with emergency card, Call 000, stop work, and a server-run lone-worker check-in
   timer that escalates by push and then SMS.
 - Incident, near miss and hazard reports with the SafeWork NSW notifiable prompt, insurer
@@ -54,3 +54,15 @@ Deploying: see [DEPLOY.md](DEPLOY.md).
 Risk bands from the SWMS template, the check-in interval and who is alerted, which controls need
 photos, record retention periods, and the starter hazard library. All are editable settings or
 library entries, not code.
+
+## Phase 3 (AI and learning)
+
+- "Suggest from photo" on the Take 5 hazards step, using the Claude API from the server only. AI items
+  are labelled, never pre-ticked, and new wording goes to the admin review queue.
+- Home-screen assistant: rule and library cards first, then AI considerations, forms and up to two
+  follow-up questions. Emergencies skip the AI. Offline it becomes a task picker.
+- Learning from past use: ranking by recent use with evidence counts, phrases workers use for a task,
+  a past Take 5 as a starting point, supervisor pins and blocks.
+- Admin: encrypted Claude key, model choice, per-person, daily and monthly limits, cost estimate, and
+  a fuller library review queue (merge, habits to standardise, stale items, incident links, measures).
+
