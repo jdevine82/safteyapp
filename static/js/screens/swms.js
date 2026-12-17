@@ -2,6 +2,12 @@
 import { api } from "../api.js";
 import { go, isSuper, layout, mount, query, route, state } from "../core.js";
 import { band, bandChip, esc, fmtDate, justifiedAfter, takeAndUpload, toast, uuid } from "../ui.js";
+import { roofReadHtml } from "./roof.js";
+
+const roofChip = (v) => {
+  const n = v.problems.filter((p) => p.startsWith("Working at heights")).length;
+  return n ? `<span class="chip amber">${n} to do</span>` : '<span class="chip green">Done</span>';
+};
 
 const LEVELS = ["eliminate", "substitute", "isolate", "engineer", "administrative", "ppe"];
 const LEVEL_LABEL = { eliminate: "Remove the hazard", substitute: "Substitute", isolate: "Isolate", engineer: "Engineering / equipment", administrative: "Procedure / behaviour", ppe: "PPE" };
@@ -10,7 +16,8 @@ const statusChip = (s) => `<span class="chip ${STATUS[s] ? STATUS[s][0] : ""}">$
 const CL_NAMES = { licences: "Licences and competencies", sds: "Safety data sheets", plant: "Plant and equipment", training: "Training", permits: "Permits", ppe: "PPE" };
 
 let cfg = null, lib = null;
-async function loadCfg() {
+export const swmsCfg = () => cfg;
+export async function loadCfg() {
   if (!cfg) cfg = await api("/api/swms-config");
   if (!lib) lib = await api("/api/library");
   return cfg;
@@ -78,35 +85,47 @@ route("/swms/(\\d+)", async (id) => {
 
 // ---------------------------------------------------------------- builder state and autosave
 let D = null, saveTimer = null, saving = null;
-async function loadDraft(vid) {
+export const draft = () => D;
+export async function loadDraft(vid) {
   await loadCfg();
   if (!D || String(D.id) !== String(vid)) D = await api(`/api/swms/versions/${vid}`);
   return D;
 }
-function scheduleSave(delay = 700) {
+export function scheduleSave(delay = 700) {
   clearTimeout(saveTimer);
   const ind = document.getElementById("savestate");
   if (ind) ind.textContent = "Saving…";
   saveTimer = setTimeout(saveNow, delay);
 }
-async function saveNow() {
+export async function saveNow() {
   clearTimeout(saveTimer);
   if (!D || !D.can.edit) return;
   const body = { title: D.title, site: D.site, principal_contractor: D.principal_contractor, job_task: D.job_task,
     checklists: D.checklists, high_risk_categories: D.high_risk_categories, site_factors: D.site_factors,
     consulted: D.consulted, steps: D.steps };
+  if (D.roof) body.roof = D.roof;
   saving = api(`/api/swms/versions/${D.id}`, { method: "PUT", body }).then((r) => {
     D.problems = r.problems;
+    D.roof_needs_review = r.roof_needs_review;
+    if (!r.roof) D.roof = null;
+    else if (!D.roof) D.roof = r.roof;
+    else {
+      // fields the server works out; never overwrite what the person is typing
+      for (const k of ["urls", "gear_detail", "review", "harness", "asbestos_check"]) D.roof[k] = r.roof[k];
+      D.roof.rescue.rescuer = r.roof.rescue.rescuer; D.roof.rescue.rescuer_current = r.roof.rescue.rescuer_current;
+      r.roof.anchors.forEach((a) => { const mine = D.roof.anchors.find((x) => x.key === a.key); if (mine) mine.other_approval = a.other_approval; });
+    }
     r.steps.forEach((s, i) => { if (D.steps[i]) D.steps[i].changed = s.changed; });
     const ind = document.getElementById("savestate");
     if (ind) ind.textContent = "Saved";
+    window.dispatchEvent(new CustomEvent("swms:saved"));
   }).catch((e) => { toast("Not saved: " + e.message, 6000); const ind = document.getElementById("savestate"); if (ind) ind.textContent = "Not saved"; });
   await saving;
   saving = null;
 }
 window.addEventListener("hashchange", () => { if (saveTimer) saveNow(); });
 
-const saveState = () => `<span id="savestate" class="muted small">Saved</span>`;
+export const saveState = () => `<span id="savestate" class="muted small">Saved</span>`;
 
 // ---------------------------------------------------------------- version: builder overview or read view
 route("/swms/v/(\\d+)", async (vid) => {
@@ -142,6 +161,8 @@ function overview(v) {
           <div class="muted small">${s.hazards.length} hazard${s.hazards.length === 1 ? "" : "s"}${s.high_risk ? " · high-risk work" : ""}${s.changed ? " · changed" : ""}</div></div>
           ${s.reviewed ? '<span class="chip green">Reviewed</span>' : '<span class="chip amber">To review</span>'}</div></a>`).join("")}</div>
         <button class="btn dashed" id="addstep" style="margin-top:8px">+ Add a step</button></div>
+      ${v.roof ? `<a class="card link" href="#/swms/v/${v.id}/roof"><div class="row"><div class="title grow">Working at heights</div>${roofChip(v)}</div>
+        <div class="muted small">Roof details and plan, fall prevention and anchors${v.roof.harness ? ", rescue plan" : ""}</div></a>` : ""}
       <a class="card link" href="#/swms/v/${v.id}/consult"><div class="title">4. Consultation</div>
         <div class="muted small">${v.consulted.length ? esc(v.consulted.map((c) => c.name).join(", ")) : "Nobody recorded yet"}</div></a>
     </div>
@@ -482,9 +503,11 @@ function readView(v) {
       <div class="kv" style="margin-top:8px">${Object.keys(CL_NAMES).map((k) => `<b>${CL_NAMES[k]}</b><span>${esc((v.checklists[k] || []).join(", ") || "None")}</span>`).join("")}
       ${cfg.site_factors.map((f) => `<b>${esc(f.label)}</b><span>${esc(v.site_factors[f.key] || "-")}</span>`).join("")}</div></details>
     <h3>Job steps</h3>${stepsReadHtml(v)}
+    ${v.roof ? `<h3>Working at heights</h3>${roofReadHtml(v.roof, cfg.roof)}` : ""}
     ${v.can.approve ? `<div class="card"><div class="title">Approve or send back</div>
       <p class="muted small">Approving locks this version and publishes it to the linked jobs. Workers on those jobs must sign it.</p>
       <label class="f" for="dn">Note (needed if sending back, or for a minor change)</label><textarea id="dn" style="min-height:64px"></textarea>
+      ${v.roof_needs_review ? `<label class="check"><input type="checkbox" id="roofrev"><span class="t">I've reviewed the roof plan, anchors and rescue plan</span><span class="s">This roof job relies on harnesses instead of edge protection, scaffold or a platform.</span></label>` : ""}
       ${v.version > 1 ? `<label class="check"><input type="checkbox" id="minor"><span class="t">Minor change (typo or wording only). Earlier sign-ons carry over and nobody signs again.</span></label>` : ""}
       <div class="row" style="margin-top:8px"><button class="btn secondary grow" id="rej">Send back</button><button class="btn grow" id="appr">Approve</button></div></div>` : ""}
     <a class="btn secondary block" href="/api/swms/versions/${v.id}/pdf${jobQ ? "?job_id=" + jobQ : ""}" target="_blank" rel="noopener">PDF${jobQ ? " with this job's sign-ons" : ""}</a>
@@ -497,7 +520,7 @@ function readView(v) {
     ${v.versions.length > 1 ? `<h3>Versions</h3><div class="row wrap">${v.versions.map((x) => `<a class="btn small ${x.id === v.id ? "" : "secondary"}" href="#/swms/v/${x.id}">v${x.version} ${STATUS[x.status] ? STATUS[x.status][1] : x.status}</a>`).join("")}</div>` : ""}` }), async (el) => {
     const appr = el.querySelector("#appr");
     if (appr) appr.onclick = async () => {
-      try { await api(`/api/swms/versions/${v.id}/approve`, { method: "POST", body: { note: el.querySelector("#dn").value, minor: !!(el.querySelector("#minor") && el.querySelector("#minor").checked) } }); toast("Approved and published"); D = null; go(`#/swms/v/${v.id}`); }
+      try { await api(`/api/swms/versions/${v.id}/approve`, { method: "POST", body: { note: el.querySelector("#dn").value, minor: !!(el.querySelector("#minor") && el.querySelector("#minor").checked), roof_reviewed: !!(el.querySelector("#roofrev") && el.querySelector("#roofrev").checked) } }); toast("Approved and published"); D = null; go(`#/swms/v/${v.id}`); }
       catch (e) { toast(e.message, 6000); }
     };
     const rej = el.querySelector("#rej");

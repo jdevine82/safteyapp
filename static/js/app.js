@@ -14,6 +14,7 @@ import "./screens/me.js";
 import "./screens/admin.js";
 import "./screens/swms.js";
 import "./screens/swms_job.js";
+import "./screens/roof.js";
 import "./screens/licences.js";
 import "./screens/registers.js";
 import "./screens/sogs.js";

@@ -67,12 +67,12 @@ export async function compressImage(file, maxEdge = 1600, quality = 0.8) {
 }
 
 // Opens the camera directly. Evidence photos use capture so they come from the camera, not the gallery.
-export function pickPhoto({ evidence = false } = {}) {
+export function pickPhoto({ evidence = false, gallery = false } = {}) {
   return new Promise((resolve) => {
     const inp = document.createElement("input");
     inp.type = "file";
     inp.accept = "image/*";
-    inp.setAttribute("capture", "environment");
+    if (!gallery) inp.setAttribute("capture", "environment"); // gallery: screenshots and saved photos allowed
     inp.onchange = () => resolve(inp.files && inp.files[0] ? inp.files[0] : null);
     inp.click();
   });
@@ -123,8 +123,8 @@ export function statusChip(status) {
 }
 
 // Take a photo with the camera and upload it straight away (online-only screens). Returns the file id.
-export async function takeAndUpload({ evidence = true } = {}) {
-  const f = await pickPhoto({ evidence });
+export async function takeAndUpload({ evidence = true, gallery = false } = {}) {
+  const f = await pickPhoto({ evidence, gallery });
   if (!f) return null;
   const blob = await compressImage(f);
   const pos = await getPosition(5000);

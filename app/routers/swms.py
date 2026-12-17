@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 
 import qrcode
 import qrcode.image.svg
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, File, HTTPException, Request, UploadFile
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
@@ -21,12 +21,13 @@ from ..models import (Control, Hazard, Job, Signature, StoredFile, Swms, SwmsDel
 from ..ratelimit import limit
 from ..security import new_token, sign_file_link, token_hash
 from ..services import servicem8
+from ..services import roof as R
 from ..services import swms as S
 from ..services.licences import check_user
 from ..services.notify import notify
 from ..services.pdf import fmt_dt, swms_pdf
 from ..services.settings_store import get_setting
-from ..services.storage import path_for, save_bytes
+from ..services.storage import clean_image, path_for, save_bytes
 from .files import save_signature
 
 router = APIRouter(prefix="/api/swms", tags=["swms"])
@@ -109,6 +110,7 @@ def version_json(db: DbSession, v: SwmsVersion, user: User, full: bool = True) -
                      "based_on_version": db.get(SwmsVersion, v.based_on_version_id).version if v.based_on_version_id else None}
         if v.based_on_version_id else None,
         "decision_note": v.decision_note, "minor": v.minor,
+        "roof": R.to_json(db, v), "roof_needs_review": R.needs_review(v),
         "submitted_at": v.submitted_at.isoformat() if v.submitted_at else None,
         "problems": S.problems(db, v) if v.status == "draft" else [],
         "required": S.required_items(db, sw.task_type),
@@ -161,7 +163,24 @@ def render_pdf(db: DbSession, v: SwmsVersion, job: Job | None = None) -> bytes:
                             "signons": signons, "job": job, "history": _history(db, sw, v),
                             "approver": db.get(User, v.approved_by) if v.approved_by else None,
                             "logo": logo, "factors": S.SITE_FACTORS, "deliveries": deliveries,
-                            "letterhead": lh, "evidence": evidence})
+                            "letterhead": lh, "evidence": evidence, "roof": _roof_pdf_ctx(db, v)})
+
+
+def _roof_pdf_ctx(db: DbSession, v: SwmsVersion) -> dict | None:
+    r = R.to_json(db, v)
+    if not r:
+        return None
+    files = lambda ids: [f for f in (db.get(StoredFile, i) for i in ids) if f]  # noqa: E731
+    plan_img = None
+    if r["plan"]["file_id"]:
+        f = db.get(StoredFile, r["plan"]["file_id"])
+        if f:
+            try:
+                plan_img = R.render_plan(str(path_for(f)), r["plan"])
+            except Exception:  # noqa: BLE001 - a broken image shouldn't stop the PDF
+                plan_img = None
+    return {"r": r, "labels": R.labels(), "evidence_key": R.evidence_key, "ground": files(r["photos"]["ground"]),
+            "access": files(r["photos"]["access"]), "plan_img": plan_img}
 
 
 # ---------------------------------------------------------------- list, create, search
@@ -227,6 +246,7 @@ def create_swms(body: NewSwmsIn, request: Request, user: User = Depends(require_
         src = db.get(SwmsVersion, src_sw.current_version_id)
         S.copy_header(src, v)
         S.copy_steps(src, v, keep_keys=False, reviewed=False, source="copied")
+        S.copy_roof_for_new_site(v)
         v.copied_from_swms_id = src_sw.id
         if not sw.task_type_id:
             sw.task_type_id = src_sw.task_type_id
@@ -272,6 +292,7 @@ def get_current(swms_id: int, user: User = Depends(current_user), db: DbSession 
 
 
 class DraftIn(BaseModel):
+    roof: dict | None = None  # Working at heights section (services/roof.py)
     title: str | None = None
     task_type_id: int | None = None
     site: str | None = None
@@ -301,6 +322,12 @@ def save_draft(version_id: int, body: DraftIn, request: Request, user: User = De
         sw.task_type_id = body.task_type_id
     base = db.get(SwmsVersion, v.based_on_version_id) if v.based_on_version_id else None
     S.apply_content(db, v, body.model_dump(exclude_unset=True), base)
+    if body.roof is not None:
+        for fid in _roof_files(body.roof):
+            f = db.get(StoredFile, fid)
+            if not f:
+                raise HTTPException(400, "A roof photo hasn't finished uploading.")
+        v.roof = R.clean(body.roof, v.roof or {})
     v.updated_at = now()
     db.flush()
     db.commit()
@@ -331,9 +358,18 @@ def submit(version_id: int, request: Request, user: User = Depends(current_user)
     return version_json(db, v, user)
 
 
+def _roof_files(roof: dict) -> list[str]:
+    ph = roof.get("photos") or {}
+    ids = [*(ph.get("ground") or []), *(ph.get("access") or [])]
+    if (roof.get("plan") or {}).get("file_id"):
+        ids.append(roof["plan"]["file_id"])
+    return [str(i)[:36] for i in ids if i]
+
+
 class DecisionIn(BaseModel):
     note: str | None = None
     minor: bool = False  # approve only: a typo or wording fix, earlier sign-ons carry over
+    roof_reviewed: bool = False  # approve only: needed when a roof job relies on harnesses
 
 
 @router.post("/versions/{version_id}/approve")
@@ -346,6 +382,11 @@ def approve(version_id: int, body: DecisionIn, request: Request, user: User = De
     if why:
         raise HTTPException(403, why)
     sw = v.swms
+    if R.needs_review(v):
+        if not body.roof_reviewed:
+            raise HTTPException(400, "This roof job has no edge protection, scaffold or platform. Tick that you've "
+                                     "reviewed the roof plan, anchors and rescue plan before approving.")
+        v.roof = {**(v.roof or {}), "review": R.review_stamp(user)}
     old = db.get(SwmsVersion, sw.current_version_id) if sw.current_version_id else None
     if old:
         old.status = "superseded"
@@ -551,6 +592,7 @@ class SignIn(BaseModel):
     job_id: int
     version_id: int
     png: str
+    roof_read: bool = False
     lat: float | None = None
     lng: float | None = None
 
@@ -570,6 +612,12 @@ def sign(swms_id: int, body: SignIn, request: Request, user: User = Depends(curr
     if existing:
         return S.job_swms_status(db, job, user)
     v = db.get(SwmsVersion, sw.current_version_id)
+    if R.applies(v):
+        if not R.has_heights_cert(db, user.id):
+            raise HTTPException(400, "You need a working at heights certificate on file before you can sign on. "
+                                     "Add it under Me, Licences, or ask your supervisor.")
+        if not body.roof_read:
+            raise HTTPException(400, "Read the roof plan and rescue plan, then tick that you have.")
     task = sw.task_type or job.task_type
     warnings = check_user(db, user, (task.required_licences or []) if task else [])
     f = save_signature(db, body.png, user.id)
@@ -603,8 +651,7 @@ def add_evidence(job_id: int, body: EvidenceIn, request: Request, user: User = D
     keys = set()
     for sw in S.linked_swms(db, job):
         if sw.current_version_id:
-            v = db.get(SwmsVersion, sw.current_version_id)
-            keys |= {c.key for s in v.steps for h in s.hazards for c in h.controls if c.photo_required}
+            keys |= S.evidence_keys(db.get(SwmsVersion, sw.current_version_id))
     if body.control_key not in keys:
         raise HTTPException(400, "That control doesn't need a photo on this job.")
     if body.photo_id:
@@ -633,6 +680,63 @@ def evidence_photos(job_id: int, control_key: str, user: User = Depends(current_
              "at": e.at.isoformat(), "by": db.get(User, e.user_id).name}
             for e in db.scalars(select(SwmsEvidence).where(SwmsEvidence.job_id == job.id,
                                                            SwmsEvidence.control_key == control_key))]
+
+
+# ---------------------------------------------------------------- working at heights
+class OtherAnchorIn(BaseModel):
+    competent_person: str = Field(min_length=2, max_length=120)
+    reason: str = Field(min_length=5, max_length=1000)
+
+
+@router.post("/versions/{version_id}/roof/anchors/{key}/approve")
+def approve_other_anchor(version_id: int, key: str, body: OtherAnchorIn, request: Request,
+                         user: User = Depends(require_role("supervisor")), db: DbSession = Depends(get_db)):
+    """An 'other' anchor blocks the SWMS until a supervisor approves it with a named competent person."""
+    v = _get_version(db, user, version_id)
+    if v.status != "draft":
+        raise HTTPException(409, "Only a draft can be changed.")
+    roof = dict(v.roof or {})
+    anchors = [dict(a) for a in roof.get("anchors") or []]
+    a = next((x for x in anchors if x.get("key") == key), None)
+    if not a or a.get("type") != "other":
+        raise HTTPException(404, "That 'other' anchor isn't in this SWMS. Save the draft first.")
+    if not a.get("other_desc"):
+        raise HTTPException(400, "Describe the anchor first.")
+    a["other_approval"] = {**R.review_stamp(user), "competent_person": body.competent_person.strip(),
+                           "reason": body.reason.strip()}
+    roof["anchors"] = anchors
+    v.roof = roof
+    audit(db, user.id, "swms.roof_anchor_approved", "swms_version", v.id, request, anchor=key,
+          competent_person=body.competent_person, reason=body.reason)
+    db.commit()
+    db.refresh(v)
+    return version_json(db, v, user)
+
+
+@router.post("/signons/{signon_id}/cert-check")
+def check_guest_cert(signon_id: int, request: Request, user: User = Depends(require_role("supervisor")),
+                     db: DbSession = Depends(get_db)):
+    """A supervisor has looked at a guest's working at heights certificate."""
+    so = db.get(SwmsSignOn, signon_id)
+    if not so or not so.guest_link_id:
+        raise HTTPException(404, "Sign-on not found.")
+    job = job_or_404(db, user, so.job_id)
+    if not so.cert_file_id:
+        raise HTTPException(400, "This guest didn't upload a certificate.")
+    so.cert_checked_by, so.cert_checked_at = user.id, now()
+    audit(db, user.id, "swms.guest_cert_checked", "swms_signon", so.id, request, job=job.id, name=so.name)
+    db.commit()
+    return S.job_swms_status(db, job, user)
+
+
+@router.get("/signons/{signon_id}/cert")
+def guest_cert(signon_id: int, user: User = Depends(require_role("supervisor")), db: DbSession = Depends(get_db)):
+    so = db.get(SwmsSignOn, signon_id)
+    if not so or not so.cert_file_id:
+        raise HTTPException(404, "No certificate.")
+    job_or_404(db, user, so.job_id)
+    return {"url": sign_file_link(so.cert_file_id), "name": so.name, "company": so.company,
+            "checked_at": so.cert_checked_at.isoformat() if so.cert_checked_at else None}
 
 
 # ---------------------------------------------------------------- PDF and principal contractor copy
@@ -769,7 +873,21 @@ def guest_view(token: str, request: Request, db: DbSession = Depends(get_db)):
         "steps": [{"activity": s.activity, "changed": s.changed, "high_risk": s.high_risk,
                    "hazards": [{"name": h.name, "after": S.hazard_rating(h, matrix, effects, lib)["after"],
                                 "controls": [c.text for c in h.controls]} for h in s.hazards]} for s in v.steps],
+        "roof": _guest_roof(db, v),
     }
+
+
+def _guest_roof(db: DbSession, v: SwmsVersion) -> dict | None:
+    """What a guest needs from the Working at heights section: the plan, fall controls and rescue plan."""
+    r = R.to_json(db, v)
+    if not r:
+        return None
+    lab = R.labels()
+    return {"plan_url": r["urls"]["plan"], "markers": r["plan"]["markers"], "lines": r["plan"]["lines"],
+            "fall": lab["fall"].get(r["fall"]["level"] or "", ""), "harness": r["harness"],
+            "anchors": [f"{lab['anchor_types'].get(a['type'], 'Anchor')}: {a['where']}" for a in r["anchors"]],
+            "rescue": {k: r["rescue"][k] for k in ("method", "rescuer", "kit_location", "target_minutes", "call_000",
+                                                    "suspension")} if r["harness"] else None}
 
 
 class GuestSignIn(BaseModel):
@@ -778,6 +896,26 @@ class GuestSignIn(BaseModel):
     phone: str = Field(min_length=6, max_length=40)
     licence_number: str | None = Field(None, max_length=80)
     png: str
+    cert_file_id: str | None = Field(None, max_length=36)  # working at heights certificate photo (roof jobs)
+    roof_read: bool = False
+
+
+@public.post("/{token}/cert")
+async def guest_cert_upload(token: str, request: Request, file: UploadFile = File(...), db: DbSession = Depends(get_db)):
+    """A guest on a roof job photographs their working at heights certificate."""
+    limit(request, "guest-cert", 10, 600)
+    l = _guest_link(db, token)
+    data = await file.read()
+    if len(data) > settings.max_upload_mb * 1024 * 1024:
+        raise HTTPException(413, f"Photo is over {settings.max_upload_mb} MB.")
+    try:
+        clean, mime, ext = clean_image(data)
+    except Exception:  # noqa: BLE001
+        raise HTTPException(400, "That file isn't a photo the app can read.")
+    f = save_bytes(db, clean, kind="guest_cert", mime=mime, ext=ext, user_id=None)
+    audit(db, None, "swms.guest_cert_uploaded", "swms_guest_link", l.id, request, file=f.id)
+    db.commit()
+    return {"id": f.id}
 
 
 @public.post("/{token}/sign")
@@ -789,6 +927,16 @@ def guest_sign(token: str, body: GuestSignIn, request: Request, db: DbSession = 
     task = sw.task_type or job.task_type
     if task and task.required_licences and not (body.licence_number or "").strip():
         raise HTTPException(400, "Enter your licence number.")
+    v = db.get(SwmsVersion, sw.current_version_id)
+    cert = None
+    if R.applies(v):
+        cert = db.get(StoredFile, body.cert_file_id) if body.cert_file_id else None
+        if not cert or cert.kind != "guest_cert" or cert.uploaded_by is not None:
+            raise HTTPException(400, "Add a photo of your working at heights certificate.")
+        if db.scalar(select(SwmsSignOn.id).where(SwmsSignOn.cert_file_id == cert.id)):
+            raise HTTPException(400, "Take a new photo of your certificate.")
+        if not body.roof_read:
+            raise HTTPException(400, "Read the roof plan and rescue plan, then tick that you have.")
     f = save_signature(db, body.png, None)
     sig = Signature(entity="swms", entity_id=f"{sw.current_version_id}:{job.id}", user_id=None, name=body.name.strip(),
                     note="guest", signed_at=now(), file_id=f.id)
@@ -796,12 +944,14 @@ def guest_sign(token: str, body: GuestSignIn, request: Request, db: DbSession = 
     db.flush()
     db.add(SwmsSignOn(version_id=sw.current_version_id, job_id=job.id, guest_link_id=l.id, name=body.name.strip(),
                       company=body.company.strip(), phone=body.phone.strip(),
-                      licence_number=(body.licence_number or "").strip() or None, signature_id=sig.id))
+                      licence_number=(body.licence_number or "").strip() or None, signature_id=sig.id,
+                      cert_file_id=cert.id if cert else None))
     audit(db, None, "swms.guest_signed", "swms_version", sw.current_version_id, request, job=job.id, link=l.id,
           name=body.name, company=body.company)
     creator = db.get(User, l.created_by)
-    notify(db, [creator], f"Guest signed the SWMS: {body.name.strip()}", f"{body.company.strip()}, {job.title}",
-           url=f"/#/job/{job.id}/swms/{sw.id}")
+    notify(db, [creator], f"Guest signed the SWMS: {body.name.strip()}",
+           f"{body.company.strip()}, {job.title}" + (". Check their working at heights certificate." if cert else ""),
+           url=f"/#/job/{job.id}/swms/{sw.id}", urgent=bool(cert))
     db.commit()
     return {"ok": True, "message": "Signed. Show this screen to the supervisor."}
 
@@ -824,7 +974,25 @@ def swms_config(user: User = Depends(current_user), db: DbSession = Depends(get_
     d["revision_reasons"] = [{"key": k, "label": l} for k, l in S.REVISION_REASONS.items()]
     d["default_monitor"] = S.DEFAULT_MONITOR
     d["author_cannot_approve_swms"] = get_setting(db, "author_cannot_approve_swms")
+    d["roof"] = R.labels()
+    d["roof_category"] = R.FALL_CATEGORY
     return d
+
+
+@config_router.get("/api/swms-roof-options")
+def roof_options(user: User = Depends(require_role("supervisor")), db: DbSession = Depends(get_db)):
+    """Pickers for the Working at heights section: gear and anchors from the register, and who can rescue."""
+    from ..models import Equipment
+    eq = db.scalars(select(Equipment).where(Equipment.kind.in_(["harness", "anchor"]), Equipment.status != "retired")
+                    .order_by(Equipment.name)).all()
+    staff = db.scalars(select(User).where(User.active.is_(True)).order_by(User.name)).all()
+    it = R.rescuer_item(db)
+    return {"gear": [{"id": e.id, "name": e.name, "kind": e.kind, "asset_tag": e.asset_tag, "make_model": e.make_model,
+                      "state": R.gear_state(db, e)} for e in eq],
+            "rescuers": [{"id": u.id, "name": u.name, "current": R.rescuer_current(db, u.id)} for u in staff],
+            "rescuer_item": it.name if it else get_setting(db, "rescuer_competency_item"),
+            "rescuer_item_id": it.id if it else None,
+            "anchor_min_kn": get_setting(db, "anchor_min_kn")}
 
 
 @config_router.put("/api/admin/swms-settings")
