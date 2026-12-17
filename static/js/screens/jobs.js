@@ -97,7 +97,7 @@ function emergencyCard(j) {
 function checkinCard(j, ci) {
   if (!state.online) return `<section class="card"><div class="title">Lone-worker check-in</div><p class="muted">Needs signal to start or check in.</p></section>`;
   if (!ci) return `<section class="card"><div class="title">Lone-worker check-in</div>
-    <p class="muted">Working alone? Start a timer. If you miss a check-in, supervisors and the crew on shift are alerted with your last position.</p>
+    <p class="muted">Working alone? Start a timer. If you miss a check-in, supervisors are alerted by app and SMS with your last position, then all staff by SMS.</p>
     <div class="row"><select id="ivl" class="grow"><option value="10">Every 10 minutes</option><option value="30">Every 30 minutes</option><option value="60" selected>Every 60 minutes</option><option value="90">Every 90 minutes</option><option value="120">Every 2 hours</option></select>
     <button class="btn" id="startci">Start</button></div></section>`;
   const due = new Date(ci.next_due_at);

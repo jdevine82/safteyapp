@@ -137,11 +137,17 @@ route("/admin/company", async () => {
       <label class="f" for="smsp">API password</label><input id="smsp" type="password" autocomplete="off">
       <label class="f" for="smss">Sender ID</label><input id="smss" type="text" value="${esc(s.sms.sender || "")}" placeholder="Approved sender name or number">
       <div class="row wrap" style="margin-top:8px"><button class="btn small" id="savesms">Save</button>
-        ${s.sms.configured ? '<button class="btn small secondary" id="testsms">Send me a test SMS</button><button class="btn small ghost" id="rmsms">Remove</button>' : ""}</div></section>
+        ${s.sms.configured ? '<button class="btn small ghost" id="rmsms">Remove</button>' : ""}</div>
+      <h3>Test it</h3>
+      ${s.sms.configured ? `<label class="f" for="smsto">Send a test SMS to</label>
+        <div class="row"><input id="smsto" type="tel" class="grow" value="${esc(state.me.phone || "")}" placeholder="04xx xxx xxx"><button class="btn small" id="testsms">Send test</button></div>
+        <p class="muted small" id="smsres">Uses one SMS credit.</p>` : '<p class="muted small">Save the username, password and sender first, then a test button appears here.</p>'}</section>
     <section class="card"><h3 style="margin-top:0">Other settings</h3>
       <label class="f" for="rns">Residual risk that needs a supervisor</label>
       <select id="rns"><option value="high" ${o.residual_needs_supervisor === "high" ? "selected" : ""}>High</option><option value="medium" ${o.residual_needs_supervisor === "medium" ? "selected" : ""}>Medium or high</option></select>
       <label class="f" for="civ">Default check-in interval (minutes, 10 to 240)</label><input id="civ" type="number" value="${o.checkin_default_interval_minutes}">
+      <label class="f" for="cgr">Grace after a check-in is due before supervisors are alerted (minutes, 1 to 60)</label><input id="cgr" type="number" min="1" max="60" value="${o.checkin_grace_minutes}">
+      <label class="f" for="clw">Wait between alert steps: supervisors, then all staff by SMS (minutes, 1 to 30)</label><input id="clw" type="number" min="1" max="30" value="${o.checkin_layer_wait_minutes}">
       <label class="f" for="srm">SWMS review period (months)</label><input id="srm" type="number" value="${o.swms_review_months}">
       <button class="btn block" id="saveother" style="margin-top:8px">Save</button></section>
     <section class="card"><h3 style="margin-top:0">AI suggestions (Claude)</h3>
@@ -194,11 +200,20 @@ route("/admin/company", async () => {
     };
     if (qbox) api("/api/admin/servicem8-queues").then(drawQueues).catch((e) => { qbox.textContent = e.message; });
     run("#savesms", async () => { await api("/api/admin/sms", { method: "PUT", body: { username: el.querySelector("#smsu").value, password: el.querySelector("#smsp").value, sender: el.querySelector("#smss").value } }); toast("SMS saved"); go("#/admin/company"); });
-    run("#testsms", async () => { const r = await api("/api/admin/sms-test", { method: "POST" }); toast(r.ok ? "Test SMS sent" : r.error, 5000); });
+    run("#testsms", async () => {
+      const res = el.querySelector("#smsres");
+      res.textContent = "Sending...";
+      try {
+        const r = await api("/api/admin/sms-test", { method: "POST", body: { phone: el.querySelector("#smsto").value } });
+        res.textContent = r.ok ? "Sent. Check the phone; it can take a minute to arrive." : `Not sent: ${r.error}`;
+        res.className = r.ok ? "small" : "err small";
+      } catch (e) { res.textContent = `Not sent: ${e.message}`; res.className = "err small"; }
+    });
     run("#rmsms", async () => { await api("/api/admin/sms", { method: "DELETE" }); go("#/admin/company"); });
     run("#saveother", async () => {
       await api("/api/admin/other-settings", { method: "PUT", body: { residual_needs_supervisor: el.querySelector("#rns").value,
-        checkin_default_interval_minutes: Number(el.querySelector("#civ").value), swms_review_months: Number(el.querySelector("#srm").value) } });
+        checkin_default_interval_minutes: Number(el.querySelector("#civ").value),
+        checkin_grace_minutes: Number(el.querySelector("#cgr").value), checkin_layer_wait_minutes: Number(el.querySelector("#clw").value), swms_review_months: Number(el.querySelector("#srm").value) } });
       toast("Saved");
     });
     run("#saveaikey", async () => { await api("/api/admin/ai-key", { method: "PUT", body: { api_key: el.querySelector("#aikey").value } }); toast("Key saved. Test the connection next."); go("#/admin/company"); });

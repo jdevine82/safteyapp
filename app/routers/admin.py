@@ -1,5 +1,6 @@
 """Admin: company settings, ServiceM8 key, server and usage page, audit log, library queue."""
 import json
+import re
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -47,6 +48,8 @@ class OtherSettingsIn(BaseModel):
     learning_min_workers: int | None = None
     residual_needs_supervisor: str | None = None
     checkin_default_interval_minutes: int | None = None
+    checkin_grace_minutes: int | None = None
+    checkin_layer_wait_minutes: int | None = None
 
 
 class KeyIn(BaseModel):
@@ -81,7 +84,9 @@ def get_settings(admin: User = Depends(require_admin), db: DbSession = Depends(g
                   "learning_min_jobs": get_setting(db, "learning_min_jobs"),
                   "learning_min_workers": get_setting(db, "learning_min_workers"),
                   "residual_needs_supervisor": get_setting(db, "risk")["residual_needs_supervisor"],
-                  "checkin_default_interval_minutes": get_setting(db, "checkin")["default_interval_minutes"]},
+                  "checkin_default_interval_minutes": get_setting(db, "checkin")["default_interval_minutes"],
+                  "checkin_grace_minutes": get_setting(db, "checkin")["grace_minutes"],
+                  "checkin_layer_wait_minutes": get_setting(db, "checkin")["layer_wait_minutes"]},
     }
 
 
@@ -142,9 +147,14 @@ def put_other(body: OtherSettingsIn, request: Request, admin: User = Depends(req
         r = get_setting(db, "risk")
         r["residual_needs_supervisor"] = ch.pop("residual_needs_supervisor")
         set_setting(db, "risk", r)
-    if "checkin_default_interval_minutes" in ch:
+    ci_limits = {"checkin_default_interval_minutes": ("default_interval_minutes", 10, 240),
+                 "checkin_grace_minutes": ("grace_minutes", 1, 60),
+                 "checkin_layer_wait_minutes": ("layer_wait_minutes", 1, 30)}
+    if any(k in ch for k in ci_limits):
         c = get_setting(db, "checkin")
-        c["default_interval_minutes"] = max(10, min(240, ch.pop("checkin_default_interval_minutes")))
+        for k, (key, lo, hi) in ci_limits.items():
+            if k in ch:
+                c[key] = max(lo, min(hi, int(ch.pop(k))))
         set_setting(db, "checkin", c)
     if "ai_model" in ch and ch["ai_model"] not in ai.MODEL_LABELS:
         raise HTTPException(400, "Choose one of the listed models.")
@@ -408,12 +418,20 @@ def delete_sms(request: Request, admin: User = Depends(require_admin), db: DbSes
     return {"configured": False}
 
 
+class SmsTestIn(BaseModel):
+    phone: str | None = None  # defaults to the admin's own mobile
+
+
 @router.post("/sms-test")
-def test_sms(request: Request, admin: User = Depends(require_admin), db: DbSession = Depends(get_db)):
-    if not admin.phone:
-        raise HTTPException(400, "Add your mobile number to your user first.")
-    r = sms.send_sms(db, [admin.phone], "Test from Border to Border Safety. SMS alerts are working.", ref="test")
-    audit(db, admin.id, "sms.test", None, None, request, ok=r.get("ok"))
+def test_sms(request: Request, body: SmsTestIn | None = None, admin: User = Depends(require_admin),
+             db: DbSession = Depends(get_db)):
+    phone = re.sub(r"[\s()-]", "", (body.phone if body and body.phone else admin.phone) or "")
+    if not phone:
+        raise HTTPException(400, "Type a mobile number to send the test to.")
+    if not re.fullmatch(r"(\+?61|0)4\d{8}", phone):
+        raise HTTPException(400, "That doesn't look like an Australian mobile number (04xx xxx xxx).")
+    r = sms.send_sms(db, [phone], "Test from Border to Border Safety. SMS alerts are working.", ref="test")
+    audit(db, admin.id, "sms.test", None, None, request, ok=r.get("ok"), to_last3=phone[-3:])
     db.commit()
     return r
 
