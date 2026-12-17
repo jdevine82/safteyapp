@@ -12,6 +12,7 @@ import "./screens/incidents.js";
 import "./screens/actions.js";
 import "./screens/me.js";
 import "./screens/admin.js";
+import "./screens/library_editor.js";
 import "./screens/swms.js";
 import "./screens/swms_job.js";
 import "./screens/roof.js";

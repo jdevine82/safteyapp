@@ -13,7 +13,7 @@ from ..audit import audit
 from ..config import settings
 from ..db import get_db
 from ..deps import require_admin
-from ..models import AiCall, AuditLog, Secret, Sm8Outbox, StoredFile, User, now
+from ..models import AiCall, AuditLog, Job, Secret, Sm8Outbox, StoredFile, User, now
 from ..security import encrypt
 from ..services import ai, servicem8, sms
 from ..services.pdf import sample_pdf
@@ -144,7 +144,7 @@ def put_other(body: OtherSettingsIn, request: Request, admin: User = Depends(req
         set_setting(db, "risk", r)
     if "checkin_default_interval_minutes" in ch:
         c = get_setting(db, "checkin")
-        c["default_interval_minutes"] = max(15, min(240, ch.pop("checkin_default_interval_minutes")))
+        c["default_interval_minutes"] = max(10, min(240, ch.pop("checkin_default_interval_minutes")))
         set_setting(db, "checkin", c)
     if "ai_model" in ch and ch["ai_model"] not in ai.MODEL_LABELS:
         raise HTTPException(400, "Choose one of the listed models.")
@@ -217,6 +217,46 @@ def sync_now(request: Request, admin: User = Depends(require_admin), db: DbSessi
     audit(db, admin.id, "servicem8.sync", None, None, request, result=result)
     db.commit()
     return result
+
+
+@router.get("/servicem8-queues")
+def get_queues(admin: User = Depends(require_admin), db: DbSession = Depends(get_db)):
+    """ServiceM8 job queues and whose queue each is (matched by name unless Admin chose)."""
+    queues = get_setting(db, "sm8_queues") or []
+    chosen = get_setting(db, "sm8_queue_users") or {}
+    owners = servicem8.match_queues(db, queues)
+    counts = dict(db.execute(select(Job.queue_uuid, func.count()).where(Job.queue_uuid.is_not(None))
+                             .group_by(Job.queue_uuid)).all())
+    users = [{"id": u.id, "name": u.name} for u in db.scalars(select(User).where(User.active.is_(True)).order_by(User.name))]
+    return {"queues": [{**q, "user_id": owners.get(q["uuid"]), "chosen": q["uuid"] in chosen,
+                        "jobs": counts.get(q["uuid"], 0)} for q in queues], "users": users}
+
+
+class QueueUserIn(BaseModel):
+    queue_uuid: str
+    user_id: int | None = None
+    auto: bool = False  # true: forget Admin's choice and match by name again
+
+
+@router.put("/servicem8-queues")
+def put_queue(body: QueueUserIn, request: Request, admin: User = Depends(require_admin), db: DbSession = Depends(get_db)):
+    queues = {q["uuid"] for q in get_setting(db, "sm8_queues") or []}
+    if body.queue_uuid not in queues:
+        raise HTTPException(404, "Queue not found. Sync jobs first.")
+    if body.user_id is not None and not db.get(User, body.user_id):
+        raise HTTPException(400, "Unknown person.")
+    chosen = dict(get_setting(db, "sm8_queue_users") or {})
+    if body.auto:
+        chosen.pop(body.queue_uuid, None)
+    else:
+        chosen[body.queue_uuid] = body.user_id
+    set_setting(db, "sm8_queue_users", chosen)
+    db.flush()
+    servicem8.apply_queue_users(db)
+    audit(db, admin.id, "servicem8.queue_owner", "sm8_queue", body.queue_uuid, request,
+          owner_user_id=body.user_id, auto=body.auto)
+    db.commit()
+    return get_queues(admin, db)
 
 
 # ---------------------------------------------------------------- Claude (AI) key

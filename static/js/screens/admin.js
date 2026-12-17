@@ -28,6 +28,7 @@ route("/admin", async () => {
     <a class="card link" href="#/admin/server"><div class="title">Server and usage</div><div class="muted">Disk, memory, backups, certificate, AI usage</div></a>
     <a class="card link" href="#/admin/swms"><div class="title">SWMS settings</div><div class="muted">Risk matrix bands and wording, high-risk categories, sign-on statement</div></a>
     <a class="card link" href="#/licences"><div class="title">Licence register</div><div class="muted">Check and verify licences and tickets</div></a>
+    <a class="card link" href="#/admin/library-editor"><div class="title">Library editor</div><div class="muted">Add, edit and retire tasks, hazards and controls, and choose which hazards go with each task</div></a>
     <a class="card link" href="#/admin/library"><div class="title">Library review queue</div><div class="muted">Items added on site and by AI, habits to make standard, stale items, measures</div></a>
     <a class="card link" href="#/admin/audit"><div class="title">Audit log</div><div class="muted">Who did what and when</div></a>
     <a class="card link" href="#/incidents"><div class="title">Incident register</div></a></div>` }));
@@ -124,10 +125,11 @@ route("/admin/company", async () => {
       <div class="row">${sm.connected ? `<span class="chip green">Key saved ····${esc(sm.last4)}</span>` : '<span class="chip amber">Not connected</span>'}
         ${sm.last_test_ok === false ? '<span class="chip red">Last test failed</span>' : ""}</div>
       <p class="muted small">Stored encrypted on the server. It is never shown again after saving.${sm.last_tested_at ? ` Last tested ${fmtDate(sm.last_tested_at)}.` : ""}
-        ${last ? ` Last sync ${fmtDate(last.at)}: ${last.ok ? `${last.jobs} jobs, ${last.staff_matched} staff matched by email` : esc(last.error)}.` : ""} ${sm.outbox_pending ? `${sm.outbox_pending} PDFs or notes waiting to send.` : ""}</p>
+        ${last ? ` Last sync ${fmtDate(last.at)}: ${last.ok ? `${last.jobs} jobs${last.open_jobs != null ? ` (${last.open_jobs} open, ${last.queued_jobs} in someone's queue)` : ""}, ${last.staff_matched} staff matched by email` : esc(last.error)}.` : ""} ${sm.outbox_pending ? `${sm.outbox_pending} PDFs or notes waiting to send.` : ""}</p>
       <label class="f" for="smkey">${sm.connected ? "Replace key" : "API key"}</label><input id="smkey" type="password" autocomplete="off">
       <div class="row wrap" style="margin-top:8px"><button class="btn small" id="savekey">Save key</button>
-        ${sm.connected ? '<button class="btn small secondary" id="testkey">Test connection</button><button class="btn small secondary" id="sync">Sync jobs now</button><button class="btn small ghost" id="rmkey">Remove</button>' : ""}</div></section>
+        ${sm.connected ? '<button class="btn small secondary" id="testkey">Test connection</button><button class="btn small secondary" id="sync">Sync jobs now</button><button class="btn small ghost" id="rmkey">Remove</button>' : ""}</div>
+      ${sm.connected ? '<h3>Job queues</h3><p class="muted small">Each worker sees the jobs in their own queue first. Queues are matched to people by name; fix any that are wrong here.</p><div id="queues" class="muted small">Loading queues...</div>' : ""}</section>
     <section class="card"><h3 style="margin-top:0">SMS alerts (Mobile Message)</h3>
       <p class="muted small">Used for missed lone-worker check-ins and serious incidents. Find the API username and password in Mobile Message under Settings, API.</p>
       ${s.sms.configured ? `<span class="chip green">Set up, sender ${esc(s.sms.sender || "")}</span>` : '<span class="chip amber">Not set up</span>'}
@@ -139,7 +141,7 @@ route("/admin/company", async () => {
     <section class="card"><h3 style="margin-top:0">Other settings</h3>
       <label class="f" for="rns">Residual risk that needs a supervisor</label>
       <select id="rns"><option value="high" ${o.residual_needs_supervisor === "high" ? "selected" : ""}>High</option><option value="medium" ${o.residual_needs_supervisor === "medium" ? "selected" : ""}>Medium or high</option></select>
-      <label class="f" for="civ">Default check-in interval (minutes)</label><input id="civ" type="number" value="${o.checkin_default_interval_minutes}">
+      <label class="f" for="civ">Default check-in interval (minutes, 10 to 240)</label><input id="civ" type="number" value="${o.checkin_default_interval_minutes}">
       <label class="f" for="srm">SWMS review period (months)</label><input id="srm" type="number" value="${o.swms_review_months}">
       <button class="btn block" id="saveother" style="margin-top:8px">Save</button></section>
     <section class="card"><h3 style="margin-top:0">AI suggestions (Claude)</h3>
@@ -176,6 +178,21 @@ route("/admin/company", async () => {
     run("#testkey", async () => { const r = await api("/api/admin/servicem8-test", { method: "POST" }); toast(r.message, 5000); });
     run("#sync", async () => { const r = await api("/api/admin/servicem8-sync", { method: "POST" }); toast(r.ok ? `Synced ${r.jobs} jobs` : r.error, 5000); go("#/admin/company"); });
     run("#rmkey", async () => { await api("/api/admin/servicem8-key", { method: "DELETE" }); go("#/admin/company"); });
+    const qbox = el.querySelector("#queues");
+    const drawQueues = (r) => {
+      if (!r.queues.length) { qbox.textContent = "No queues yet. Press Sync jobs now."; return; }
+      qbox.className = "";
+      qbox.innerHTML = r.queues.map((q) => `<div class="row" style="margin:6px 0"><div class="grow"><b>${esc(q.name)}</b><div class="muted small">${q.jobs} job(s)${q.chosen ? " · set by you" : q.user_id ? " · matched by name" : ""}</div></div>
+        <select data-q="${esc(q.uuid)}" aria-label="Whose queue is ${esc(q.name)}"><option value="">Nobody</option>${r.users.map((u) => `<option value="${u.id}" ${q.user_id === u.id ? "selected" : ""}>${esc(u.name)}</option>`).join("")}${q.chosen ? '<option value="auto">Match by name again</option>' : ""}</select></div>`).join("");
+      qbox.querySelectorAll("select").forEach((sel) => sel.onchange = async () => {
+        try {
+          const v = sel.value;
+          const body = v === "auto" ? { queue_uuid: sel.dataset.q, auto: true } : { queue_uuid: sel.dataset.q, user_id: v ? Number(v) : null };
+          drawQueues(await api("/api/admin/servicem8-queues", { method: "PUT", body })); toast("Queue updated");
+        } catch (e) { toast(e.message, 5000); }
+      });
+    };
+    if (qbox) api("/api/admin/servicem8-queues").then(drawQueues).catch((e) => { qbox.textContent = e.message; });
     run("#savesms", async () => { await api("/api/admin/sms", { method: "PUT", body: { username: el.querySelector("#smsu").value, password: el.querySelector("#smsp").value, sender: el.querySelector("#smss").value } }); toast("SMS saved"); go("#/admin/company"); });
     run("#testsms", async () => { const r = await api("/api/admin/sms-test", { method: "POST" }); toast(r.ok ? "Test SMS sent" : r.error, 5000); });
     run("#rmsms", async () => { await api("/api/admin/sms", { method: "DELETE" }); go("#/admin/company"); });

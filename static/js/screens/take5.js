@@ -79,34 +79,61 @@ function wire(el, onNext) {
 
 // ---- Step 1: job and task
 function step1() {
-  const today = jobs.filter((j) => j.scheduled_start && new Date(j.scheduled_start).toDateString() === new Date().toDateString());
-  const later = jobs.filter((j) => !today.includes(j));
+  const isToday = (j) => j.scheduled_start && new Date(j.scheduled_start).toDateString() === new Date().toDateString();
+  const today = jobs.filter(isToday);
+  const queueJobs = jobs.filter((j) => !isToday(j) && j.in_my_queue);
+  const later = jobs.filter((j) => !isToday(j) && !j.in_my_queue && !j.joined_here);
+  const picked = jobs.filter((j) => j.joined_here && !isToday(j) && !j.in_my_queue);
   const jobOpt = (j) => `<label class="check ${d.job_id === j.id ? "on" : ""}"><input type="radio" name="job" value="${j.id}" ${d.job_id === j.id ? "checked" : ""}>
-    <span><span class="t">${esc(j.title)}</span><span class="s">${esc(j.address)}${j.job_number ? " · #" + esc(j.job_number) : ""}</span></span></label>`;
+    <span><span class="t">${esc(j.title)}</span><span class="s">${esc(j.address)}${j.job_number ? " · #" + esc(j.job_number) : ""}${j.client ? " · " + esc(j.client) : ""}</span></span></label>`;
   const types = lib.task_types.map((t) => `<label class="check ${d.task_type_id === t.id ? "on" : ""}"><input type="radio" name="tt" value="${t.id}" ${d.task_type_id === t.id ? "checked" : ""}>
     <span><span class="t">${esc(t.name)}</span>${t.high_risk ? '<span class="s" style="color:var(--red)">High-risk: a SWMS is required</span>' : ""}</span></label>`).join("");
+  const openQueue = queueJobs.some((j) => j.id === d.job_id) || (!today.length && queueJobs.length <= 8);
   mount(frame("Which job, and what task?", `
     <p class="muted">Time and GPS are recorded automatically.</p>
-    <h3>Job</h3><div class="list">${today.map(jobOpt).join("") || '<div class="muted">No jobs for you today on this phone.</div>'}
-    ${later.length ? `<details><summary class="muted">Other jobs this week (${later.length})</summary><div class="list" style="margin-top:8px">${later.map(jobOpt).join("")}</div></details>` : ""}
+    ${d.photo_first && d.ai_pretick ? `<div class="card blue"><div class="title">From your photo</div><p class="small">${d.task_type_id ? "The AI picked the task below. Change it if it's wrong." : "The AI couldn't tell the task. Pick it below."} Then pick the job.</p></div>` : ""}
+    <h3>Job</h3><div class="list" id="joblist">${picked.map(jobOpt).join("")}${today.map(jobOpt).join("") || '<div class="muted">Nothing booked for you today on this phone.</div>'}
+    ${queueJobs.length ? `<details ${openQueue ? "open" : ""}><summary>Your queue (${queueJobs.length})</summary><div class="list" style="margin-top:8px">${queueJobs.map(jobOpt).join("")}</div></details>` : ""}
+    ${later.length ? `<details><summary class="muted">Other jobs on this phone (${later.length})</summary><div class="list" style="margin-top:8px">${later.map(jobOpt).join("")}</div></details>` : ""}
+    ${state.online ? `<details id="findjob"><summary>Find another job</summary>
+      <input type="search" id="jobq" placeholder="Job number, address, client or description" autocomplete="off" style="margin-top:8px">
+      <div class="list" id="jobres" style="margin-top:8px"></div></details>` : ""}
     <label class="check ${d.job_id === null && d.location_text ? "on" : ""}"><input type="radio" name="job" value="" ${d.job_id === null && d.location_text ? "checked" : ""}><span><span class="t">Not in ServiceM8: type the location</span></span></label>
     <input type="text" id="loc" placeholder="Site address or location" value="${esc(d.location_text)}" class="${d.job_id === null ? "" : "hidden"}"></div>
     <h3>Task</h3><div class="list">${types}</div>
     <label class="f" for="tt-text">Anything to add about the task? (optional)</label>
     <input type="text" id="tt-text" value="${esc(d.task_text)}" placeholder="For example: bedroom 2, high ceiling">`), (el) => {
     const loc = el.querySelector("#loc");
-    el.querySelectorAll("input[name=job]").forEach((r) => r.addEventListener("change", () => {
+    const bindJob = (r) => r.addEventListener("change", () => {
       d.job_id = r.value ? Number(r.value) : null;
       loc.classList.toggle("hidden", d.job_id !== null);
       if (d.job_id === null) loc.focus();
       el.querySelectorAll("input[name=job]").forEach((x) => x.closest(".check").classList.toggle("on", x.checked));
-      const j = jobs.find((x) => x.id === d.job_id);
+      const j = jobs.find((x) => x.id === d.job_id) || found.find((x) => x.id === d.job_id);
       if (j && j.task_type && !d.task_type_id) {
         d.task_type_id = j.task_type.id;
         const tt = el.querySelector(`input[name=tt][value="${j.task_type.id}"]`);
         if (tt) { tt.checked = true; tt.closest(".check").classList.add("on"); }
       }
-    }));
+    });
+    el.querySelectorAll("input[name=job]").forEach(bindJob);
+    // search every open job; picking one adds you to its crew in the app when you press Next
+    let found = [], timer, seq = 0;
+    const q = el.querySelector("#jobq"), res = el.querySelector("#jobres");
+    if (q) q.addEventListener("input", () => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        const text = q.value.trim(), my = ++seq;
+        if (text.length < 2) { res.innerHTML = ""; return; }
+        try {
+          const r = await api(`/api/jobs/search?q=${encodeURIComponent(text)}`);
+          if (my !== seq) return;
+          found = r;
+          res.innerHTML = found.length ? found.map(jobOpt).join("") : '<div class="muted">No open jobs match.</div>';
+          res.querySelectorAll("input[name=job]").forEach(bindJob);
+        } catch (e) { if (my === seq) res.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+      }, 300);
+    });
     el.querySelectorAll("input[name=tt]").forEach((r) => r.addEventListener("change", () => {
       d.task_type_id = Number(r.value);
       el.querySelectorAll("input[name=tt]").forEach((x) => x.closest(".check").classList.toggle("on", x.checked));
@@ -116,7 +143,21 @@ function step1() {
       d.task_text = el.querySelector("#tt-text").value.trim();
       if (d.job_id === null && !d.location_text) return "Pick a job or type the location.";
       if (!d.task_type_id) return "Pick the task.";
+      if (d.job_id && !jobs.some((j) => j.id === d.job_id)) {
+        // picked from search: join the job so it's on this phone and the Take 5 is filed against it
+        let full;
+        try { full = await api(`/api/jobs/${d.job_id}/join`, { method: "POST" }); } catch (e) { return e.message; }
+        full.joined_here = true;
+        jobs.push(full);
+        idb.set("kv", "jobs", jobs);
+      }
       d.sp = undefined; // look up the starting point again for this job and task
+      if (d.ai_pretick && !d.ai_applied) {
+        const t0 = taskType();
+        if (t0) for (const l of t0.hazards.filter((x) => x.required)) addHazard(hazardById(l.hazard_id), l.reason, "rule");
+        for (const it of d.ai_items) addAiItem(it, it.name, true);
+        d.ai_applied = true;
+      }
       // prefill hazards required by rules for this task (only those; nothing else is pre-ticked)
       const t = taskType();
       if (!d.hazards.length && t) {
@@ -153,20 +194,68 @@ function addHazard(h, reason, source = "library", { aiControlIds = [], checkedId
 }
 
 // An AI suggestion the worker ticked. Nothing is pre-ticked; AI controls are offered, not chosen.
-function addAiItem(it, name) {
+// pretick: Jason's choice (2026-12-17) for the photo-first Take 5. The AI's hazards and controls start
+// ticked and the worker unticks what's wrong. Elsewhere AI items are offered, not ticked.
+function addAiItem(it, name, pretick = false) {
   const h = it.hazard_id && hazardById(it.hazard_id);
   if (h) {
+    const existed = d.hazards.some((x) => x.hazard_id === h.id);
     addHazard(h, null, "ai", { aiControlIds: it.control_ids || [] });
     const hz = d.hazards.find((x) => x.hazard_id === h.id);
+    if (hz && pretick) for (const c of hz.controls) if ((it.control_ids || []).includes(c.control_id)) { c.checked = true; c.ai = true; c.source = "ai"; }
     if (hz && it.control_text && !(it.control_ids || []).length && !hz.controls.some((c) => c.text.toLowerCase() === it.control_text.toLowerCase()))
       hz.controls.push({ key: uuid(), control_id: null, text: it.control_text, level: "administrative", custom: true, ai: true, source: "ai",
-                         photo_required: false, photo_later: false, photo_ids: [], checked: false });
+                         photo_required: false, photo_later: false, photo_ids: [], checked: pretick });
+    if (hz && !existed && pretick) hz.preticked = true;
     return;
   }
-  d.hazards.push({ key: uuid(), hazard_id: null, name, custom: true, residual_risk: null, source: "ai", ai_key: it.key,
+  d.hazards.push({ key: uuid(), hazard_id: null, name, custom: true, residual_risk: null, source: "ai", ai_key: it.key, preticked: pretick,
     controls: it.control_text ? [{ key: uuid(), control_id: null, text: it.control_text, level: "administrative", custom: true, ai: true,
-      source: "ai", photo_required: false, photo_later: false, photo_ids: [], checked: false }] : [] });
+      source: "ai", photo_required: false, photo_later: false, photo_ids: [], checked: pretick }] : [] });
 }
+
+// ---- Start from a photo: take the photo first, AI picks the task and ticks hazards and controls
+route("/take5/photo", async () => {
+  await loadData();
+  if (!lib) throw new Error("The hazard library isn't on this phone yet. Open the app once with signal, then try again.");
+  d = newDraft();
+  d.photo_first = true;
+  await save();
+  getPosition().then((p) => { if (p && d) { d.gps = p; save(); } });
+  const page = (msg) => mount(layout({ title: "Take 5 from a photo", body: `
+    <div class="card"><div class="title">Take a photo of the work area</div>
+      <p class="muted">The AI picks the task and ticks the hazards and controls it sees. You check every one, untick what's wrong and add what it missed.</p></div>
+    <button class="btn big" id="snap">${icons.camera} Take photo</button>
+    ${msg ? `<div class="card"><div class="title">${esc(msg)}</div></div>` : ""}
+    <a class="btn secondary block" href="#/take5/new">Start without a photo instead</a>` }), (el) => {
+    el.querySelector("#snap").onclick = async () => {
+      const f = await pickPhoto();
+      if (!f) return;
+      const blob = await compressImage(f);
+      const pos = d.gps || {};
+      d.area_photos.push(await savePhoto(blob, { kind: "photo", lat: pos.lat, lng: pos.lng }));
+      await save();
+      page("Looking at the photo… this takes about 10 to 20 seconds.");
+      el.querySelectorAll("button, a").forEach((b) => b.setAttribute("disabled", ""));
+      try {
+        const fd = new FormData();
+        fd.append("files", blob, "photo.jpg");
+        const r = await api("/api/ai/photo-hazards", { method: "POST", form: fd });
+        if (!r.ok) toast(`${r.reason} Pick the task and hazards yourself.`, 6000);
+        else {
+          if (r.task_type) d.task_type_id = r.task_type.id;
+          d.ai_items = r.items.map((i) => ({ ...i, key: uuid(), from: "photo" }));
+          d.ai_pretick = true;
+          d.ai_note = !r.photo_usable ? "The photo wasn't clear enough for good suggestions." : r.note || null;
+          if (!r.items.length) toast("The AI didn't spot anything. Pick the hazards yourself.", 5000);
+        }
+      } catch (e) { toast(e.message, 5000); }
+      d.step = 1; await save(); show();
+    };
+  });
+  if (!state.online) return page("No signal. Start without a photo, or try again with signal.");
+  page();
+});
 
 // ---- Step 2: photo
 async function step2() {
@@ -246,6 +335,7 @@ async function step3() {
       ${d.ai_items.length ? '<div class="notice">AI suggestions can miss hazards or get them wrong. Check the site yourself.</div>' : ""}</section>`;
   mount(frame("What hazards are here?", `
     <p class="muted">${t ? `Suggested for ${esc(t.name.toLowerCase())}.` : ""} Tick each one that is here today.</p>
+    ${d.ai_applied ? '<div class="card amber"><div class="title">The AI ticked some of these from your photo</div><p class="small">Check each one. Untick anything that isn\'t here and tick anything it missed. The AI can miss hazards.</p></div>' : ""}
     ${sp}
     <div class="list">${sugHtml}${extraHtml}</div>
     ${aiHtml}
@@ -371,7 +461,8 @@ async function step4() {
       <div class="muted small" style="font-weight:600">Risk left after these controls</div>
       <div class="seg">${rk("low")}${rk("medium")}${rk("high")}</div></section>`);
   }
-  mount(frame("How will you control them?", `<p class="muted">Strongest controls are listed first. Tick each one you will use.</p>${parts.join("")}`), (el) => {
+  mount(frame("How will you control them?", `<p class="muted">Strongest controls are listed first. Tick each one you will use.</p>
+    ${d.ai_applied ? '<div class="card amber"><div class="title">Controls marked AI suggestion were ticked by the AI</div><p class="small">Untick any you won\'t actually use.</p></div>' : ""}${parts.join("")}`), (el) => {
     const find = (key) => { for (const h of d.hazards) for (const c of h.controls) if (c.key === key) return c; };
     el.querySelectorAll("input[data-c]").forEach((cb) => cb.addEventListener("change", async () => {
       const c = find(cb.dataset.c); c.checked = cb.checked;

@@ -152,6 +152,8 @@ DEFAULTS: dict = {
     "quick_take5_seconds": 20,  # a Take 5 identical to the last one, done faster than this, is flagged
     "alert_emails": True,
     "sms_sender": None,
+    "sm8_queues": [],        # [{uuid, name}] from the last ServiceM8 sync
+    "sm8_queue_users": {},   # {queue_uuid: user_id or null}; Admin's choices, override name matching
 }
 
 

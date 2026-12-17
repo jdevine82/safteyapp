@@ -3,18 +3,62 @@ import { idb } from "../idb.js";
 import { go, isSuper, layout, mount, route, state } from "../core.js";
 import { esc, fmtDate, fmtTime, getPosition, icons, jobChip, statusChip, toast } from "../ui.js";
 
-route("/jobs(?:/(today|week|all))?", async (scope = "today") => {
-  let jobs;
-  if (state.online) jobs = await api(`/api/jobs?scope=${scope}`);
-  else jobs = (await idb.get("kv", "jobs")) || [];
+const jobCard = (j) => `<a class="card link" href="#/job/${j.id}"><div class="row"><div class="grow">
+      <div class="title">${esc(j.title)}</div><div class="muted">${esc(j.address)}${j.job_number ? " · #" + esc(j.job_number) : ""}${j.scheduled_start ? ", " + fmtDate(j.scheduled_start) : ""}</div></div>
+      ${jobChip(j)}</div></a>`;
+
+route("/jobs(?:/(mine|today|week|all))?", async (scope = "mine") => {
+  let body;
   const tab = (s, l) => `<a class="btn small ${scope === s ? "" : "secondary"}" href="#/jobs/${s}">${l}</a>`;
+  if (scope === "mine") {
+    let booked, queue;
+    if (state.online) ({ booked, queue } = await api("/api/jobs/mine"));
+    else {
+      const saved = (await idb.get("kv", "jobs")) || [];
+      booked = saved.filter((j) => j.scheduled_start && !j.in_my_queue);
+      queue = saved.filter((j) => j.in_my_queue);
+    }
+    body = `<h3>Booked for you</h3><div class="list">${booked.map(jobCard).join("") || '<div class="muted">Nothing booked for you from yesterday to two weeks out.</div>'}</div>
+      <h3>Your queue in ServiceM8</h3><div class="list">${queue.map(jobCard).join("") || '<div class="muted">No jobs in your queue.</div>'}</div>`;
+  } else {
+    const jobs = state.online ? await api(`/api/jobs?scope=${scope}`) : ((await idb.get("kv", "jobs")) || []);
+    body = `<div class="list">${jobs.map(jobCard).join("") || '<div class="muted">No jobs.</div>'}</div>`;
+  }
   mount(layout({ title: "Jobs", backTo: false, body: `
-    <div class="row">${tab("today", "Today")}${tab("week", "This week")}${tab("all", "All")}
+    ${state.online ? `<label class="f" for="jobq">Find any open job</label><input type="search" id="jobq" placeholder="Job number, address, client or description" autocomplete="off">
+      <div id="jobres"></div>` : ""}
+    <div class="row" style="margin-top:10px">${tab("mine", "My jobs")}${tab("today", "Today")}${tab("week", "This week")}${tab("all", "All")}
       ${isSuper() && state.online ? '<div class="grow"></div><a class="btn small ghost" href="#/job-new">+ Job</a>' : ""}</div>
-    <div class="list">${jobs.map((j) => `<a class="card link" href="#/job/${j.id}"><div class="row"><div class="grow">
-      <div class="title">${esc(j.title)}</div><div class="muted">${esc(j.address)}${j.scheduled_start ? ", " + fmtDate(j.scheduled_start) : ""}</div></div>
-      ${jobChip(j)}</div></a>`).join("") || '<div class="muted">No jobs.</div>'}</div>
-    ${!state.online ? '<div class="notice">Offline: showing the jobs saved on this phone.</div>' : ""}` }));
+    <div id="jobbody">${body}</div>
+    ${!state.online ? '<div class="notice">Offline: showing the jobs saved on this phone. Search needs signal.</div>' : ""}` }), (el) => {
+    const q = el.querySelector("#jobq");
+    if (!q) return;
+    const res = el.querySelector("#jobres"), main = el.querySelector("#jobbody");
+    let timer, seq = 0;
+    q.addEventListener("input", () => {
+      clearTimeout(timer);
+      timer = setTimeout(async () => {
+        const text = q.value.trim(), my = ++seq;
+        main.classList.toggle("hidden", text.length >= 2);
+        if (text.length < 2) { res.innerHTML = ""; return; }
+        try {
+          const found = await api(`/api/jobs/search?q=${encodeURIComponent(text)}`);
+          if (my !== seq) return;
+          res.innerHTML = found.length ? `${isSuper() ? "" : '<p class="muted small">Opening a job that isn\'t yours adds you to its crew in this app (not in ServiceM8).</p>'}
+            <div class="list">${found.map((j) => `<button class="card link block" data-id="${j.id}" data-mine="${j.mine ? 1 : 0}" style="text-align:left;width:100%;font:inherit;color:inherit"><div class="row"><div class="grow">
+              <div class="title">${esc(j.title)}</div><div class="muted">${esc(j.address)}${j.job_number ? " · #" + esc(j.job_number) : ""}${j.client ? " · " + esc(j.client) : ""}</div></div>
+              ${j.in_my_queue ? '<span class="chip">Your queue</span>' : j.mine ? '<span class="chip">Yours</span>' : ""}</div></button>`).join("")}</div>`
+            : '<div class="muted">No open jobs match.</div>';
+          res.querySelectorAll("button[data-id]").forEach((b) => b.onclick = async () => {
+            try {
+              if (b.dataset.mine !== "1" && !isSuper()) await api(`/api/jobs/${b.dataset.id}/join`, { method: "POST" });
+              go(`#/job/${b.dataset.id}`);
+            } catch (e) { toast(e.message, 5000); }
+          });
+        } catch (e) { if (my === seq) res.innerHTML = `<div class="err">${esc(e.message)}</div>`; }
+      }, 300);
+    });
+  });
 });
 
 function needsCard(j, tt, take5, sup) {
@@ -54,7 +98,7 @@ function checkinCard(j, ci) {
   if (!state.online) return `<section class="card"><div class="title">Lone-worker check-in</div><p class="muted">Needs signal to start or check in.</p></section>`;
   if (!ci) return `<section class="card"><div class="title">Lone-worker check-in</div>
     <p class="muted">Working alone? Start a timer. If you miss a check-in, supervisors and the crew on shift are alerted with your last position.</p>
-    <div class="row"><select id="ivl" class="grow"><option value="30">Every 30 minutes</option><option value="60" selected>Every 60 minutes</option><option value="90">Every 90 minutes</option><option value="120">Every 2 hours</option></select>
+    <div class="row"><select id="ivl" class="grow"><option value="10">Every 10 minutes</option><option value="30">Every 30 minutes</option><option value="60" selected>Every 60 minutes</option><option value="90">Every 90 minutes</option><option value="120">Every 2 hours</option></select>
     <button class="btn" id="startci">Start</button></div></section>`;
   const due = new Date(ci.next_due_at);
   const alerting = ci.alert_state === "alerting";

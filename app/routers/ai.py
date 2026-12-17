@@ -79,6 +79,7 @@ class PhotoHazard(BaseModel):
 
 class PhotoAnswer(BaseModel):
     photo_usable: bool
+    task_type_id: int | None = None  # only asked for when the worker hasn't picked the task
     hazards: list[PhotoHazard]
     note: str
 
@@ -103,8 +104,12 @@ async def photo_hazards(request: Request, files: list[UploadFile] = File(...), t
         images.append(ai.image_block(jpeg))
     task = db.get(TaskType, task_type_id) if task_type_id else None
     hazards, linked = _library_for(db, task)
+    types = [] if task else db.scalars(select(TaskType).where(TaskType.active.is_(True)).order_by(TaskType.name)).all()
     prompt = (
         f"Task: {task.name if task else 'not chosen yet'}.\n"
+        + ("Task types (id: name). Set task_type_id to the one this photo most likely shows, or null if none "
+           "fits or you can't tell:\n" + "\n".join(f"- {t.id}: {t.name}" for t in types) + "\n" if types else
+           "Set task_type_id to null.\n")
         + (f"Worker's note about the task: {task_text.strip()[:200]}\n" if task_text and task_text.strip() else "")
         + "\nCompany hazard library (use these ids where one fits):\n" + _library_text(hazards, linked, True)
         + "\n\nLook at the photo(s) of the work area. List up to 8 hazards you can actually see, or that are very "
@@ -138,7 +143,13 @@ async def photo_hazards(request: Request, files: list[UploadFile] = File(...), t
     audit(db, user.id, "ai.photo_suggestions", "task_type", str(task_type_id) if task_type_id else None, request,
           photos=len(images), suggested=[i["name"] for i in items])
     db.commit()
+    guess = None
+    if not task and ans.task_type_id:
+        t = db.get(TaskType, ans.task_type_id)
+        if t and t.active:
+            guess = {"id": t.id, "name": t.name, "high_risk": t.high_risk}
     return {"ok": True, "photo_usable": ans.photo_usable, "note": ans.note.strip()[:300], "items": items,
+            "task_type": guess,
             "disclaimer": ai.DISCLAIMER}
 
 

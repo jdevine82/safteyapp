@@ -130,3 +130,17 @@ def test_mobile_message_payload(db):
     assert seen["url"] == "https://api.mobilemessage.com.au/v1/messages"
     assert seen["auth"].startswith("Basic ")
     assert seen["body"]["messages"][0] == {"to": "0400000000", "message": "hello", "sender": "B2BSafety", "custom_ref": ""}
+
+
+def test_my_checkin_for_floating_bar_and_ten_minutes(api, db):
+    make_user(db, "sam@b2b.test")
+    api.login("sam@b2b.test")
+    assert api.get("/api/checkins/mine").json() is None
+    c = api.post("/api/checkins/start", json={"interval_minutes": 10}).json()
+    assert c["interval_minutes"] == 10
+    assert api.post("/api/checkins/start", json={"interval_minutes": 5}).json()["interval_minutes"] == 10
+    mine = api.get("/api/checkins/mine").json()
+    assert mine["interval_minutes"] == 10 and mine["job"] is None and mine["id"] != c["id"]
+    api.post(f"/api/checkins/{mine['id']}/ok", json={})
+    api.post(f"/api/checkins/{mine['id']}/end")
+    assert api.get("/api/checkins/mine").json() is None

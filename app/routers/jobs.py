@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel
-from sqlalchemy import or_, select
+from sqlalchemy import false, or_, select
 from sqlalchemy.orm import Session as DbSession
 
 from ..access import can_see_job, is_super, job_or_404
@@ -51,7 +51,7 @@ def job_json(db: DbSession, job: Job, user: User, brief: bool = True) -> dict:
          "status": job.status, "stop_work": job.stop_work, "from_servicem8": bool(job.sm8_uuid),
          "task_type": {"id": task.id, "name": task.name, "high_risk": task.high_risk,
                        "needs_roof_screens": task.needs_roof_screens, "guessed": job.task_type_id is None} if task else None,
-         "take5": take5_status(db, job, user)}
+         "take5": take5_status(db, job, user), "in_my_queue": job.queue_user_id == user.id}
     sw = job_swms_status(db, job, user)
     d["swms"] = sw
     d["needs"] = needs(task, has_swms=sw["has_swms"])
@@ -101,8 +101,67 @@ def checkin_json(ci: CheckIn) -> dict:
 def visible_jobs_query(user: User):
     q = select(Job)
     if not is_super(user):
-        q = q.join(JobAllocation, JobAllocation.job_id == Job.id).where(JobAllocation.user_id == user.id)
+        mine = select(JobAllocation.job_id).where(JobAllocation.user_id == user.id)
+        q = q.where(or_(Job.id.in_(mine), Job.queue_user_id == user.id))
     return q
+
+
+def my_jobs_query(user: User):
+    """Jobs that are this person's own: allocated to them, or in their ServiceM8 queue (also for supervisors)."""
+    mine = select(JobAllocation.job_id).where(JobAllocation.user_id == user.id)
+    return select(Job).where(or_(Job.id.in_(mine), Job.queue_user_id == user.id))
+
+
+OPEN = "Work Order"
+
+
+def job_brief(job: Job, user: User, mine_ids: set[int]) -> dict:
+    return {"id": job.id, "title": job.title or "Job", "address": job.address, "job_number": job.job_number,
+            "client": job.client.name if job.client else None, "status": job.status,
+            "scheduled_start": job.scheduled_start.isoformat() if job.scheduled_start else None,
+            "in_my_queue": job.queue_user_id == user.id, "mine": job.id in mine_ids,
+            "task_type": {"id": job.task_type.id, "name": job.task_type.name} if job.task_type else None}
+
+
+@router.get("/mine")
+def mine(user: User = Depends(current_user), db: DbSession = Depends(get_db)):
+    """My jobs first: booked for me from yesterday to two weeks out, then my queue."""
+    d0, d1 = day_bounds(-1, 15)
+    jobs = db.scalars(my_jobs_query(user)).unique().all()
+    booked = sorted([j for j in jobs if j.scheduled_start and d0 <= j.scheduled_start < d1], key=lambda j: j.scheduled_start)
+    queue = sorted([j for j in jobs if j.queue_user_id == user.id and j not in booked and j.status == OPEN],
+                   key=lambda j: (j.job_number or "").zfill(10), reverse=True)
+    return {"booked": [job_json(db, j, user) for j in booked], "queue": [job_json(db, j, user) for j in queue]}
+
+
+@router.get("/search")
+def search(q: str = "", user: User = Depends(current_user), db: DbSession = Depends(get_db)):
+    """Search every open job (and any of my own), by number, address, client, title or description."""
+    q = q.strip()[:100]
+    if len(q) < 2:
+        return []
+    like = f"%{q}%"
+    mine_ids = set(db.scalars(select(Job.id).where(my_jobs_query(user).whereclause)))
+    query = (select(Job).outerjoin(Client, Client.id == Job.client_id)
+             .where(or_(Job.status == OPEN, Job.id.in_(mine_ids) if mine_ids else false()))
+             .where(or_(Job.title.ilike(like), Job.address.ilike(like), Job.job_number.ilike(like),
+                        Client.name.ilike(like), Job.description.ilike(like))))
+    jobs = db.scalars(query.limit(60)).unique().all()
+    jobs.sort(key=lambda j: (j.id not in mine_ids, not (j.job_number or "").lower() == q.lower(), j.title or ""))
+    return [job_brief(j, user, mine_ids) for j in jobs[:30]]
+
+
+@router.post("/{job_id}/join")
+def join(job_id: int, request: Request, user: User = Depends(current_user), db: DbSession = Depends(get_db)):
+    """A worker picked a job from search: add them to its crew in the app (not in ServiceM8)."""
+    job = db.get(Job, job_id)
+    if not job or (job.status != OPEN and not can_see_job(db, user, job)):
+        raise HTTPException(404, "Job not found.")
+    if not db.scalar(select(JobAllocation.id).where(JobAllocation.job_id == job.id, JobAllocation.user_id == user.id)):
+        db.add(JobAllocation(job_id=job.id, user_id=user.id, source="joined"))
+        audit(db, user.id, "job.joined", "job", job.id, request)
+        db.commit()
+    return job_json(db, job, user)
 
 
 @router.get("")
@@ -128,7 +187,14 @@ def snapshot(user: User = Depends(current_user), db: DbSession = Depends(get_db)
     d0, d1 = day_bounds(-1, 8)
     jobs = db.scalars(visible_jobs_query(user).where(Job.scheduled_start >= d0, Job.scheduled_start < d1)
                       .order_by(Job.scheduled_start)).unique().all()
-    return [job_json(db, j, user, brief=False) for j in jobs]
+    queue = db.scalars(select(Job).where(Job.queue_user_id == user.id, Job.status == OPEN)
+                       .order_by(Job.id.desc()).limit(40)).all()
+    jobs += [j for j in queue if j not in jobs]
+    joined = db.scalars(select(Job).join(JobAllocation, JobAllocation.job_id == Job.id)
+                        .where(JobAllocation.user_id == user.id, JobAllocation.source == "joined", Job.status == OPEN)
+                        .order_by(Job.id.desc()).limit(20)).all()
+    jobs += [j for j in joined if j not in jobs]
+    return [{**job_json(db, j, user, brief=False), "in_my_queue": j.queue_user_id == user.id} for j in jobs]
 
 
 @router.get("/{job_id}")

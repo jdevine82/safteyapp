@@ -276,3 +276,21 @@ def test_admin_connection_test(api, db, claude):
     assert r["ok"] is False and "rejected" in r["message"]
     srv = api.get("/api/admin/server").json()["ai"]
     assert srv["key_saved"] and srv["by_purpose"]["test"] == 2
+
+
+def test_photo_first_suggests_task_type(api, db, claude):
+    _setup_key(api, db)
+    fan = _fan(db)
+    ans = photo_answer(db)
+    ans.task_type_id = fan.id
+    claude.answers.append(ans)
+    r = api.post("/api/ai/photo-hazards", files=[("files", ("p.jpg", jpeg_bytes(), "image/jpeg"))]).json()
+    assert r["ok"] and r["task_type"]["id"] == fan.id
+    assert "Task types" in claude.calls[0]["content"][-1]["text"]
+    # when the worker already picked the task, the AI's guess is ignored
+    ans2 = photo_answer(db)
+    ans2.task_type_id = 99999
+    claude.answers.append(ans2)
+    r = api.post("/api/ai/photo-hazards", data={"task_type_id": str(fan.id)},
+                 files=[("files", ("p.jpg", jpeg_bytes(), "image/jpeg"))]).json()
+    assert r["task_type"] is None

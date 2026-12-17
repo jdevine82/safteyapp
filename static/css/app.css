@@ -90,7 +90,7 @@ p { margin: 6px 0; }
 
 /* forms */
 label.f { display: block; font-weight: 600; margin: 6px 0 4px; }
-input[type=text], input[type=email], input[type=password], input[type=tel], input[type=number], input[type=date], input[type=datetime-local], select, textarea {
+input[type=text], input[type=search], input[type=email], input[type=password], input[type=tel], input[type=number], input[type=date], input[type=datetime-local], select, textarea {
   width: 100%; min-height: var(--tap); border-radius: 10px; border: 1.5px solid #B9C1D6; background: var(--card); color: var(--text); font: 17px var(--font); padding: 10px 12px; }
 textarea { min-height: 96px; resize: vertical; }
 input:focus, textarea:focus, select:focus, .btn:focus-visible, .check:focus-within { outline: 3px solid var(--light-blue); outline-offset: 1px; }
@@ -184,3 +184,20 @@ ol.card.steps { padding-left: 34px; }
 .pinbar { display: flex; gap: 6px; margin: 4px 0 8px 0; }
 .pinbar button { min-height: 36px; padding: 0 10px; border-radius: 18px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: 600 13px var(--font); cursor: pointer; }
 .pinbar button[aria-pressed=true] { border-color: var(--blue); background: var(--blue); color: #fff; }
+
+/* floating lone-worker check-in bar, above the tab bar */
+#cibar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(68px + env(safe-area-inset-bottom)); width: min(700px, calc(100vw - 16px));
+  display: flex; align-items: center; gap: 10px; padding: 8px 8px 8px 14px; background: var(--card); border: 2px solid var(--blue); border-radius: 14px;
+  box-shadow: 0 4px 16px rgba(0,0,0,.18); z-index: 20; }
+#cibar.hidden { display: none; }
+#cibar.soon { border-color: var(--amber); background: var(--amber-bg); }
+#cibar.late { border-color: var(--red); background: var(--red-bg, #fde8e8); }
+#cibar .ci-info { flex: 1; display: flex; flex-direction: column; text-decoration: none; color: var(--text); min-width: 0; }
+#cibar .ci-label { font-size: 13px; color: var(--muted); }
+#cibar.late .ci-label { color: var(--red); font-weight: 700; }
+#cibar .ci-time { font-size: 22px; font-weight: 700; font-variant-numeric: tabular-nums; }
+#cibar .ci-ok { flex: none; min-height: 48px; padding: 0 18px; background: var(--green); border-color: var(--green); }
+body.has-cibar .screen:not(.no-nav) { padding-bottom: calc(150px + env(safe-area-inset-bottom)); }
+#cibar.top { bottom: auto; top: calc(62px + env(safe-area-inset-top)); }
+body.has-cibar-top .content { padding-top: 84px; }
+body.has-cibar #toast { bottom: calc(150px + env(safe-area-inset-bottom)); }
