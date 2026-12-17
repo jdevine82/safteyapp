@@ -141,7 +141,7 @@ route("/admin/company", async () => {
     <section class="card"><h3 style="margin-top:0">Other settings</h3>
       <label class="f" for="rns">Residual risk that needs a supervisor</label>
       <select id="rns"><option value="high" ${o.residual_needs_supervisor === "high" ? "selected" : ""}>High</option><option value="medium" ${o.residual_needs_supervisor === "medium" ? "selected" : ""}>Medium or high</option></select>
-      <label class="f" for="civ">Default check-in interval (minutes)</label><input id="civ" type="number" value="${o.checkin_default_interval_minutes}">
+      <label class="f" for="civ">Default check-in interval (minutes, 10 to 240)</label><input id="civ" type="number" value="${o.checkin_default_interval_minutes}">
       <label class="f" for="srm">SWMS review period (months)</label><input id="srm" type="number" value="${o.swms_review_months}">
       <button class="btn block" id="saveother" style="margin-top:8px">Save</button></section>
     <section class="card"><h3 style="margin-top:0">AI suggestions (Claude)</h3>

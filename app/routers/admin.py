@@ -144,7 +144,7 @@ def put_other(body: OtherSettingsIn, request: Request, admin: User = Depends(req
         set_setting(db, "risk", r)
     if "checkin_default_interval_minutes" in ch:
         c = get_setting(db, "checkin")
-        c["default_interval_minutes"] = max(15, min(240, ch.pop("checkin_default_interval_minutes")))
+        c["default_interval_minutes"] = max(10, min(240, ch.pop("checkin_default_interval_minutes")))
         set_setting(db, "checkin", c)
     if "ai_model" in ch and ch["ai_model"] not in ai.MODEL_LABELS:
         raise HTTPException(400, "Choose one of the listed models.")

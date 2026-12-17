@@ -86,7 +86,7 @@ export async function render() {
         <p>Only the Take 5 works offline. This screen will work when you have a connection.</p></div>
         <a class="btn block" href="#/take5/new">Start Take 5</a>` }));
     }
-    try { await r.handler(...m.slice(1)); }
+    try { await r.handler(...m.slice(1)); import("./checkinbar.js").then((x) => x.refreshCheckinBar(/^\/(job\/|checkins)/.test(path))); }
     catch (e) {
       if (e.status === 401 || e.status === 423) return;
       mount(layout({ title: "Problem", body: `<div class="card red"><div class="title">Couldn't load this</div><p>${esc(e.message)}</p></div>` }));

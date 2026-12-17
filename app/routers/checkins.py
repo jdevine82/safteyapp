@@ -45,7 +45,7 @@ def start(body: StartIn, request: Request, user: User = Depends(current_user), d
     for old in db.scalars(select(CheckIn).where(CheckIn.user_id == user.id, CheckIn.ended_at.is_(None))):
         old.ended_at = now()
     interval = body.interval_minutes or get_setting(db, "checkin")["default_interval_minutes"]
-    interval = max(15, min(240, interval))
+    interval = max(10, min(240, interval))
     c = CheckIn(user_id=user.id, job_id=job.id if job else None, interval_minutes=interval,
                 next_due_at=now() + timedelta(minutes=interval), last_lat=body.lat, last_lng=body.lng,
                 last_checkin_at=now())
@@ -54,6 +54,16 @@ def start(body: StartIn, request: Request, user: User = Depends(current_user), d
     audit(db, user.id, "checkin.started", "checkin", c.id, request, interval=interval, job=c.job_id)
     db.commit()
     return checkin_json(c)
+
+
+@router.get("/mine")
+def mine(user: User = Depends(current_user), db: DbSession = Depends(get_db)):
+    """My running timer, if any: drives the floating check-in bar shown on every screen."""
+    c = db.scalar(select(CheckIn).where(CheckIn.user_id == user.id, CheckIn.ended_at.is_(None))
+                  .order_by(CheckIn.id.desc()))
+    if not c:
+        return None
+    return {**checkin_json(c), "job": c.job.title if c.job else None}
 
 
 @router.post("/{cid}/ok")

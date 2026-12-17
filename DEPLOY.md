@@ -280,7 +280,10 @@ Copy the last 30 lines or so into the chat.
 5. **Admin → Library editor**: add, edit and retire tasks, hazards and controls, and choose which
    hazards go with each task (and which are required). Nothing is deleted; signed documents keep their
    wording. From this version, `init-db` no longer re-adds starter entries you've renamed or retired.
-6. Home screen: **Start Take 5 from a photo**. The AI suggests the task and ticks the hazards and controls
+6. Lone-worker check-in: while a timer runs, a bar with the countdown and **I am OK** floats above the tabs
+   on every screen (at the top during a Take 5). Tap the time to open the job. Timers can now be every
+   10 minutes.
+7. Home screen: **Start Take 5 from a photo**. The AI suggests the task and ticks the hazards and controls
    it sees; the worker unticks anything wrong. Needs signal; offline, use the normal Take 5.
 
 ### Limits of a plain-HTTP dev server
