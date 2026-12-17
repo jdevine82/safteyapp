@@ -9,7 +9,7 @@ from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 
 from .config import settings
-from .routers import admin, ai, auth, checkins, files, home, incidents, jobs, learning, competency, forms, library, licences, registers, reports, sogs, swms, take5, users
+from .routers import admin, ai, auth, checkins, files, home, incidents, jobs, learning, competency, forms, library, library_admin, licences, registers, reports, sogs, swms, take5, users
 from .services import background
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -26,7 +26,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="Border to Border Safety", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
 
-for r in (auth, users, admin, library, jobs, take5, incidents, checkins, home, files, swms, licences, registers, sogs, competency, forms, reports, ai, learning):
+for r in (auth, users, admin, library, jobs, take5, incidents, checkins, home, files, swms, licences, registers, sogs, competency, forms, reports, ai, learning, library_admin):
     app.include_router(r.router)
 app.include_router(admin.public)
 app.include_router(swms.public)

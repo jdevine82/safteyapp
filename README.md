@@ -71,4 +71,6 @@ library entries, not code.
 - ServiceM8 job queues: each worker's queue is matched to them (by name, fixable in Admin). Jobs and the
   Take 5 picker show the worker's bookings and queue first, then search every open job. Picking a job
   from search adds the worker to its crew in the app.
+- Admin library editor: tasks, hazards, controls (order, level, required, photo, SOG link) and
+  task-hazard links. Retire instead of delete; every change is in the audit log.
 

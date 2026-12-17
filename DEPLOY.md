@@ -277,7 +277,10 @@ Copy the last 30 lines or so into the chat.
 4. What workers see: **Jobs** opens on **My jobs** (booked for them, then their queue), with a search box
    for any open job. Opening a job that isn't theirs adds them to its crew in the app only, not in
    ServiceM8. The Take 5 job picker shows today's bookings, then **Your queue**, then **Find another job**.
-5. Home screen: **Start Take 5 from a photo**. The AI suggests the task and ticks the hazards and controls
+5. **Admin → Library editor**: add, edit and retire tasks, hazards and controls, and choose which
+   hazards go with each task (and which are required). Nothing is deleted; signed documents keep their
+   wording. From this version, `init-db` no longer re-adds starter entries you've renamed or retired.
+6. Home screen: **Start Take 5 from a photo**. The AI suggests the task and ticks the hazards and controls
    it sees; the worker unticks anything wrong. Needs signal; offline, use the normal Take 5.
 
 ### Limits of a plain-HTTP dev server
