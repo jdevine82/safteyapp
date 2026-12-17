@@ -1,4 +1,4 @@
-"""Keyword matching for the home-screen task box (no AI in phase 1)."""
+"""Keyword matching for the home-screen task box, plus phrases learned from past use. AI comes after this."""
 import re
 
 from sqlalchemy import select
@@ -19,11 +19,13 @@ def is_emergency(text: str) -> bool:
     return any(e in w or (" " in e and e in (text or "").lower()) for e in EMERGENCY_WORDS)
 
 
-def match_task_types(db: DbSession, text: str, limit: int = 3) -> list[tuple[TaskType, int]]:
+def match_task_types(db: DbSession, text: str, limit: int = 3) -> list[tuple[TaskType, float]]:
+    from .learning import phrase_scores
+    learned = phrase_scores(db, text)
     low = " " + " ".join(words(text)) + " "
     scored = []
     for t in db.scalars(select(TaskType).where(TaskType.active.is_(True))):
-        score = 0
+        score = learned.get(t.id, 0.0)
         for kw in t.keywords or []:
             k = " " + " ".join(words(kw)) + " "
             if k.strip() and k in low:

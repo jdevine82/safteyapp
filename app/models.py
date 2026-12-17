@@ -223,8 +223,12 @@ class Hazard(Base):
     name: Mapped[str] = mapped_column(String(200))
     category: Mapped[str] = mapped_column(String(60), default="other")
     hint: Mapped[str | None] = mapped_column(String(300))
-    status: Mapped[str] = mapped_column(String(20), default="approved")  # approved | unchecked | rejected
+    # approved | unchecked | rejected | retired | merged
+    status: Mapped[str] = mapped_column(String(20), default="approved")
     added_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    source: Mapped[str] = mapped_column(String(20), default="library")  # library | worker | ai
+    merged_into: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime | None] = mapped_column(TS, default=now)
     controls: Mapped[list["Control"]] = relationship(back_populates="hazard", order_by="Control.sort")
 
 
@@ -249,14 +253,18 @@ class Control(Base):
     # typical effect on the risk rating: lowers likelihood, lowers consequence, or neither
     effect: Mapped[str] = mapped_column(String(20), default="likelihood")
     sog_id: Mapped[int | None] = mapped_column(ForeignKey("sogs.id", use_alter=True, name="fk_controls_sog"))
-    status: Mapped[str] = mapped_column(String(20), default="approved")
+    status: Mapped[str] = mapped_column(String(20), default="approved")  # as Hazard.status
     added_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    source: Mapped[str] = mapped_column(String(20), default="library")  # library | worker | ai
+    merged_into: Mapped[int | None] = mapped_column(Integer)
+    created_at: Mapped[datetime | None] = mapped_column(TS, default=now)
     sort: Mapped[int] = mapped_column(Integer, default=0)
     hazard: Mapped[Hazard] = relationship(back_populates="controls")
 
 
 class SuggestionRecord(Base):
-    """What was suggested and whether it was accepted; feeds ranking in phase 3."""
+    """Every suggestion shown and what the worker did with it. Used to improve suggestions and for the
+    library review queue, never to score workers."""
     __tablename__ = "suggestion_records"
     id: Mapped[int] = mapped_column(primary_key=True)
     at: Mapped[datetime] = mapped_column(TS, default=now)
@@ -267,10 +275,38 @@ class SuggestionRecord(Base):
     item_id: Mapped[int | None] = mapped_column(Integer)
     source: Mapped[str] = mapped_column(String(20))  # rule | library | past_job | ai | user
     outcome: Mapped[str] = mapped_column(String(20))  # accepted | rejected | edited | added
+    task_type_id: Mapped[int | None] = mapped_column(ForeignKey("task_types.id"))
+    text: Mapped[str | None] = mapped_column(String(300))  # wording of an AI or custom item
+
+
+class SuggestionPin(Base):
+    """A supervisor pins a hazard or control to the top for a task type, or blocks it from being offered."""
+    __tablename__ = "suggestion_pins"
+    __table_args__ = (UniqueConstraint("task_type_id", "item_type", "item_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    task_type_id: Mapped[int] = mapped_column(ForeignKey("task_types.id", ondelete="CASCADE"), index=True)
+    item_type: Mapped[str] = mapped_column(String(20))  # hazard | control
+    item_id: Mapped[int] = mapped_column(Integer)
+    mode: Mapped[str] = mapped_column(String(10))  # pin | block
+    by_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"))
+    at: Mapped[datetime] = mapped_column(TS, default=now)
+
+
+class TaskPhrase(Base):
+    """Words workers use for a task ("swap a fan"), learned from what they picked, so the
+    home-screen box matches them next time."""
+    __tablename__ = "task_phrases"
+    __table_args__ = (UniqueConstraint("phrase", "task_type_id"),)
+    id: Mapped[int] = mapped_column(primary_key=True)
+    phrase: Mapped[str] = mapped_column(String(300), index=True)
+    task_type_id: Mapped[int] = mapped_column(ForeignKey("task_types.id", ondelete="CASCADE"))
+    count: Mapped[int] = mapped_column(Integer, default=1)
+    users: Mapped[list] = mapped_column(JSON, default=list)
+    last_used: Mapped[datetime] = mapped_column(TS, default=now)
 
 
 class AiCall(Base):
-    """Counts every Claude API call (phase 3 uses it; the usage page reads it now)."""
+    """Counts every Claude API call, with tokens and estimated cost, for limits and the usage page."""
     __tablename__ = "ai_calls"
     id: Mapped[int] = mapped_column(primary_key=True)
     at: Mapped[datetime] = mapped_column(TS, default=now, index=True)
@@ -280,6 +316,8 @@ class AiCall(Base):
     output_tokens: Mapped[int] = mapped_column(Integer, default=0)
     ok: Mapped[bool] = mapped_column(Boolean, default=True)
     cost_usd: Mapped[float] = mapped_column(Float, default=0.0)
+    purpose: Mapped[str | None] = mapped_column(String(30))  # photo | assistant | test
+    error: Mapped[str | None] = mapped_column(String(300))
 
 
 # ---------------------------------------------------------------- Take 5
@@ -329,6 +367,7 @@ class Take5Hazard(Base):
     hazard_id: Mapped[int | None] = mapped_column(ForeignKey("hazards.id"))
     name: Mapped[str] = mapped_column(String(200))
     custom: Mapped[bool] = mapped_column(Boolean, default=False)
+    source: Mapped[str | None] = mapped_column(String(20))  # rule | library | past_job | ai | user
     residual_risk: Mapped[str] = mapped_column(String(10), default="low")
     sort: Mapped[int] = mapped_column(Integer, default=0)
     controls: Mapped[list["Take5Control"]] = relationship(cascade="all, delete-orphan", order_by="Take5Control.sort")
@@ -342,6 +381,7 @@ class Take5Control(Base):
     text: Mapped[str] = mapped_column(String(300))  # wording as signed
     level: Mapped[str] = mapped_column(String(20), default="administrative")
     custom: Mapped[bool] = mapped_column(Boolean, default=False)
+    source: Mapped[str | None] = mapped_column(String(20))
     photo_required: Mapped[bool] = mapped_column(Boolean, default=False)
     photo_later: Mapped[bool] = mapped_column(Boolean, default=False)
     sort: Mapped[int] = mapped_column(Integer, default=0)

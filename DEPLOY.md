@@ -238,6 +238,31 @@ sudo journalctl -u b2b-safety -n 100 --no-pager
 
 Copy the last 30 lines or so into the chat.
 
+### After upgrading to phase 3 (AI suggestions and learning)
+
+1. **Get a Claude API key.** Sign in at console.anthropic.com, add a payment method under Billing,
+   then make a key under API keys. It starts with `sk-ant-`. Keep it out of `.env` and the repo.
+2. **Admin → Company and connections → AI suggestions (Claude)**: paste the key, **Save key**, then
+   **Test connection**. The key is stored encrypted and only its last four characters are shown again.
+   The server needs outbound HTTPS to `api.anthropic.com`.
+3. In the same section, check the limits: AI calls per person per day (default 20), per day for the
+   whole company (100), and the monthly spend limit (US$30, a placeholder). Over a limit, or if Claude
+   can't be reached, the app quietly falls back to the library. The model defaults to Claude Opus 5.5;
+   Sonnet 5.5 costs about half as much.
+4. **Admin → Server and usage** shows calls today, calls this month by use, failed calls and the
+   estimated spend. The real bill is in the Claude Console.
+5. What workers see: on the Take 5 hazards step, **Suggest from photo** reads the work-area photo
+   (location data removed first) and lists hazards labelled **AI suggestion**. Nothing is pre-ticked.
+   The home-screen box gives the usual rule-based cards straight away, then extra AI considerations
+   and up to two quick questions. With no signal the box becomes a task picker.
+6. Learning: suggestions are ranked by how often and how recently similar jobs used them, and the
+   Take 5 offers the last one for the same site or client as a starting point. Supervisors can pin
+   or block items for a task under **Library → Hazard library**. **Admin → Library review queue** now
+   shows evidence counts, lets you merge duplicates, lists habits that could become standard, stale
+   items and items linked to incidents, and shows how often suggestions are accepted.
+7. Before using it on real jobs, read Anthropic's current terms on how long API requests (including
+   site photos) are kept, and confirm that suits the business.
+
 ### Limits of a plain-HTTP dev server
 
 Browsers only allow GPS, offline mode (service worker) and push notifications on HTTPS pages

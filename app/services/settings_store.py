@@ -133,8 +133,16 @@ DEFAULTS: dict = {
     "anchor_min_kn": {"restraint": 12, "arrest": 15},
     "anchor_inspection_months": 12,
     "rescuer_competency_item": "Rescue from height",
-    "ai_daily_limit": 100,
-    "ai_monthly_limit_usd": 30,
+    # AI (Claude). The key itself is an encrypted Secret, never a setting.
+    "ai_enabled": True,
+    "ai_model": "claude-opus-5-5",
+    "ai_daily_limit": 100,  # whole company, per day
+    "ai_user_daily_limit": 20,  # each person, per day
+    "ai_monthly_limit_usd": 30,  # PLACEHOLDER until Jason confirms
+    # learning from past use: a habit becomes a candidate for the library at this many jobs and workers
+    "learning_min_jobs": 5,
+    "learning_min_workers": 2,
+    "learning_stale_months": 12,
     "checkin": {
         "default_interval_minutes": 60,
         "grace_minutes": 5,

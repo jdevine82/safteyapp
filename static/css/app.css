@@ -179,3 +179,8 @@ ol.card.steps { padding-left: 34px; }
 .plan img { display: block; width: 100%; height: auto; }
 .plan .plan-ov { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 #planbox { cursor: crosshair; }
+/* AI suggestions: labelled, never styled as a status colour */
+.chip.ai { background: transparent; border: 1px dashed var(--blue); color: var(--blue); min-height: 22px; font-size: 12px; padding: 0 8px; }
+.pinbar { display: flex; gap: 6px; margin: 4px 0 8px 0; }
+.pinbar button { min-height: 36px; padding: 0 10px; border-radius: 18px; border: 1px solid var(--line); background: var(--card); color: var(--text); font: 600 13px var(--font); cursor: pointer; }
+.pinbar button[aria-pressed=true] { border-color: var(--blue); background: var(--blue); color: #fff; }

@@ -125,12 +125,17 @@ def take5_pdf(t5, signatures, photos_by_control, area_photos, logo_file) -> byte
         for c in h.controls:
             tag = f" <font color='#4A5070'>[{c.level}]</font>"
             if c.custom:
-                tag += " <font color='#9A6200'>(added on site, not yet checked)</font>"
+                tag += (" <font color='#9A6200'>(AI suggestion accepted on site, not yet checked)</font>" if c.source == "ai"
+                        else " <font color='#9A6200'>(added on site, not yet checked)</font>")
+            elif c.source == "ai":
+                tag += " <font color='#4A5070'>(suggested by AI)</font>"
             if c.photo_required:
                 tag += " <font color='#384D94'>(photo " + ("to follow" if c.photo_later and not photos_by_control.get(c.id) else "attached") + ")</font>"
             ctl_lines.append("• " + esc(c.text) + tag)
         col = RISK_COLOURS.get(h.residual_risk, "#1B2240")
-        data.append([Paragraph(esc(h.name) + (" <i>(added)</i>" if h.custom else ""), BODY),
+        hz_tag = (" <i>(AI suggestion, added)</i>" if h.custom and h.source == "ai" else " <i>(added)</i>" if h.custom
+                  else " <i>(suggested by AI)</i>" if h.source == "ai" else "")
+        data.append([Paragraph(esc(h.name) + hz_tag, BODY),
                      Paragraph("<br/>".join(ctl_lines) or "-", BODY),
                      Paragraph(f"<font color='{col}'><b>{h.residual_risk.title()}</b></font>", BODY)])
     t = Table(data, colWidths=[50 * mm, 105 * mm, 25 * mm], repeatRows=1)
